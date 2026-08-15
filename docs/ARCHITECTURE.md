@@ -1,0 +1,238 @@
+# Architecture
+
+CryptoTracker is a single-module SwiftUI app organised into four layers with one-way
+dependencies. This document explains where each kind of code goes and — more usefully —
+*why*, so the boundaries survive contact with the next feature.
+
+---
+
+## The layers
+
+```text
+┌──────────────────────────────────────────────────────────────┐
+│  Feature          SwiftUI views + @Observable view models    │
+│                   Knows: Domain. Never: Data, Core/Network.  │
+├──────────────────────────────────────────────────────────────┤
+│  Domain           Models · Repository protocols · Use cases  │
+│                   Knows: nothing. Pure Swift, Sendable.      │
+├──────────────────────────────────────────────────────────────┤
+│  Data             Repository implementations · Mappers       │
+│                   Knows: Domain, Core. Implements protocols. │
+├──────────────────────────────────────────────────────────────┤
+│  Core             DesignSystem · Navigation · Networking ·   │
+│                   Prices · Persistence · Storage · Common    │
+└──────────────────────────────────────────────────────────────┘
+                    DI/AppEnvironment wires them together
+```
+
+The rule that keeps this honest: **the domain layer owns the repository protocols.** Data
+implements them. So the dependency arrow points inward even though the data flows outward.
+
+---
+
+## Data flow
+
+```text
+       ┌─────────────────────────────────────────────────────┐
+       │                    SwiftUI View                     │
+       └───────────────┬─────────────────────▲───────────────┘
+                       │ intent               │ state
+                       ▼                      │
+       ┌─────────────────────────────────────────────────────┐
+       │        @Observable ViewModel  (@MainActor)          │
+       │  owns Combine subscriptions in Set<AnyCancellable>  │
+       └───────────────┬─────────────────────▲───────────────┘
+                       │ call                 │ publisher / value
+                       ▼                      │
+       ┌─────────────────────────────────────────────────────┐
+       │                      UseCase                        │
+       └───────────────┬─────────────────────▲───────────────┘
+                       ▼                      │
+       ┌─────────────────────────────────────────────────────┐
+       │            Repository (protocol → impl)             │
+       └───────┬───────────────┬──────────────┬──────────────┘
+               ▼               ▼              ▼
+        FakeMarketService  PriceTicker    SwiftData
+        (bundled JSON)     (Combine)      (@Model)
+```
+
+Two directions of travel, deliberately different:
+
+- **One-shot loads** (the initial coin seed) go down as `async` calls and come back as
+  values. `try await service.coins()`.
+- **Continuous streams** (prices, watchlist contents, holdings) come back as Combine
+  publishers that the view model subscribes to for the lifetime of the screen.
+
+Reaching for Combine when a single value would do, or `async` when the value changes over
+time, is the mistake this split exists to prevent.
+
+---
+
+## Why Combine *and* async/await
+
+They solve different problems, and the app uses each where it fits:
+
+| Need | Tool | Where |
+|---|---|---|
+| Load the seed once, handle failure | `async`/`await` | `MarketService.coins()` |
+| A value that keeps changing | Combine publisher | `PriceTicker.quotes` |
+| Four inputs, one derived output | `CombineLatest4` | market list derivation |
+| Coalesce rapid keystrokes | `debounce` | search |
+| Compare each value to the previous | `scan` | price direction / flash |
+| Hold view state SwiftUI renders | `@Observable` | every view model |
+
+The bridge between them is deliberate and always in the same shape: **view models own
+Combine subscriptions and publish results into `@Observable` state.** Views never see a
+publisher.
+
+```swift
+@MainActor @Observable final class MarketViewModel {
+    private(set) var state: MarketState = .loading
+    private var cancellables = Set<AnyCancellable>()
+}
+```
+
+---
+
+## Model separation
+
+Four kinds of "coin" exist, on purpose:
+
+| Type | Layer | Shape | Lives as long as |
+|---|---|---|---|
+| `CoinDTO` | Core/Networking | `Codable`, mirrors the JSON | The decode call |
+| `WatchItem`, `Holding` | Core/Persistence | `@Model`, mirrors the store | The `ModelContext` |
+| `Coin`, `Quote`, `MarketCoin` | Domain | `Sendable` struct, mirrors the *problem* | The app |
+| `CoinRowModel` | DesignSystem | Pre-formatted strings, mirrors the *pixels* | One render |
+
+Mappers sit between them. It looks like duplication until the JSON changes shape, or
+SwiftData needs a migration, or a designer asks for a different price format — at which
+point exactly one type moves.
+
+`CoinRowModel` in particular takes `priceText: String`, not `price: Decimal`. That keeps
+currency and locale decisions in the view model, and lets the design system be reviewed
+in a gallery with no data layer behind it.
+
+---
+
+## Navigation
+
+`Router` holds one `[Route]` per tab:
+
+```swift
+@MainActor @Observable final class Router {
+    var selectedTab: AppTab = .market
+    var marketPath: [Route] = []
+    var watchlistPath: [Route] = []
+    // …
+}
+```
+
+- Each tab keeps its own history, which is what a tab bar means to users.
+- `Route` is `Hashable` data, so navigation state is testable without rendering.
+- All destinations resolve in one `switch` in `RootView`; a screen pushing `.coinDetail`
+  never learns which view answers it.
+- Re-selecting the active tab pops it to root, matching platform behaviour.
+
+---
+
+## Dependency injection
+
+One composition root, `AppEnvironment`, constructed once in `CryptoTrackerApp` and injected
+with `.environment(...)`. No singletons, no service locator, no third-party container.
+
+```swift
+@main struct CryptoTrackerApp: App {
+    @State private var environment: AppEnvironment? = CryptoTrackerApp.isHostingTests ? nil : .live()
+}
+```
+
+The `isHostingTests` guard matters more than it looks: a unit-test bundle is hosted inside
+the app process, so `@main` runs before the first test. Once Phase 4 adds SwiftData, an
+eagerly-built graph would open the real on-disk store in a process whose tests build their
+own in-memory container.
+
+Every phase adds **one** line to `AppEnvironment` and nothing anywhere else:
+
+```text
+Phase 2  MarketService + MarketRepository + LoadMarketUseCase
+Phase 3  PriceTicker + ObserveQuotesUseCase
+Phase 4  ModelContainer + WatchlistRepository
+Phase 5  PortfolioRepository
+Phase 6  SettingsStore
+```
+
+---
+
+## Concurrency
+
+Swift 6 language mode, strict concurrency, and `SWIFT_DEFAULT_ACTOR_ISOLATION = nonisolated`.
+
+That last setting is a choice. Xcode 26 defaults new projects to MainActor-by-default,
+which makes unannotated types implicitly main-actor isolated. Turning it off means
+isolation has to be stated:
+
+- **`@MainActor`** — `Router`, `AppEnvironment`, every view model. Anything that touches
+  UI state.
+- **`Sendable`** — `Coin`, `Quote`, `PriceDirection`, `CoinRowModel`, `Route`, `AppTab`.
+  Anything that crosses an isolation boundary.
+- **`nonisolated`** — pure functions and value-type namespaces such as `MoneyFormatter`.
+
+The payoff arrives in Phase 3, when a timer-driven publisher starts producing values that
+have to reach the main actor safely. The compiler checks that reasoning rather than the
+author remembering it.
+
+---
+
+## Design system
+
+`Core/DesignSystem` is app-specific rather than generic — it contains `CoinRow`, not
+`GenericListRow`. What it does *not* contain is data-layer knowledge:
+
+- Colours come from the asset catalog, so light and dark are defined together and no view
+  hardcodes a hex value.
+- Sizes, spacing, radii, type and motion are tokens in `Theme`. A raw number in a view is
+  a review finding.
+- Components take display models (`CoinRowModel`), never domain or persistence types.
+- Presentation mappings for domain enums live here as extensions
+  (`PriceDirection+Theme`), keeping SwiftUI out of the domain layer.
+
+The in-app **Design System gallery** (Settings → Design system) renders the whole set on a
+real device, at the user's real Dynamic Type size, in the real appearance. That is where
+spacing and contrast problems actually surface — an Xcode preview shows one component in
+isolation and hides exactly the crowding bugs that matter.
+
+---
+
+## State modelling
+
+Every async surface models its states explicitly, as an enum rather than a set of booleans:
+
+```swift
+enum MarketState: Equatable {
+    case loading
+    case empty
+    case loaded([MarketCoin])
+    case error(String)
+}
+```
+
+`isLoading` + `items` + `errorMessage` makes "loading with a stale error" representable.
+An enum does not.
+
+---
+
+## Testing seams
+
+The architecture is arranged so tests never need a running app:
+
+| Seam | What it enables |
+|---|---|
+| Repository protocols in the domain layer | Fakes with no network or store |
+| `Router` as plain observable state | Navigation assertions with no view |
+| `AppEnvironment.preview()` | A different graph for previews and tests |
+| Injectable `Locale` on formatters | Deterministic formatting in CI |
+| Combine publishers as the streaming interface | Values collected and asserted |
+| In-memory `ModelContainer` per test | Isolated SwiftData with no disk |
+
+See [TESTING.md](TESTING.md).

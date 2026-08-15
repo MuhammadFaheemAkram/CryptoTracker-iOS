@@ -1,0 +1,21 @@
+//
+//  Route.swift
+//  CryptoTracker
+//
+//  Created by BitFuse on 16/08/2026.
+//
+
+import Foundation
+
+/// Every push destination in the app, as data.
+///
+/// `NavigationStack` is driven by an array of these rather than by `NavigationLink`s that
+/// carry views: the stack becomes inspectable state a view model or a test can assert on,
+/// and a destination can be reached from anywhere without the source knowing how the
+/// screen is built.
+enum Route: Hashable, Sendable {
+    /// Coin detail — pushed from Market, Watchlist and Portfolio alike.
+    case coinDetail(id: String)
+    /// The in-app design-system gallery, reachable from Settings.
+    case designSystem
+}

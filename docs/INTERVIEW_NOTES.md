@@ -1,0 +1,178 @@
+# Interview Notes
+
+Questions this codebase invites, with answers grounded in the actual code. Grows one
+section per phase; finalised at the end of the project.
+
+**Current coverage: Phase 1.**
+
+---
+
+## Architecture
+
+**Walk me through the architecture.**
+Four layers with inward-pointing dependencies. Feature (SwiftUI views + `@Observable` view
+models) depends on Domain. Domain is pure Swift — models, repository *protocols*, use
+cases — and depends on nothing. Data implements those protocols and maps between DTOs,
+`@Model` types and domain structs. Core holds cross-cutting infrastructure: design system,
+navigation, networking, the price ticker, persistence. `AppEnvironment` wires it together
+in one place.
+
+The detail that keeps it honest is that the domain layer owns the repository protocols. So
+even though data flows outward, the dependency arrow points inward.
+
+**Why does the domain own the protocols instead of the data layer?**
+Otherwise the domain has to import the data layer to know what it is calling, and the
+dependency inverts. With the protocol in the domain, a use case depends only on a
+description of what it needs; the implementation is a detail chosen at the composition
+root. That is also what makes tests trivial — a fake conforms to the same protocol.
+
+**Isn't four model types for one coin over-engineering?**
+It looks that way until something changes. `CoinDTO` mirrors the JSON, `@Model` types
+mirror the store, domain structs mirror the problem, and `CoinRowModel` mirrors the pixels.
+When the API renames a field, one mapper changes. When SwiftData needs a migration, the
+domain does not move. When a designer changes the price format, only the display model
+does. The cost is a mapper function; the alternative is a change that touches everything.
+
+**How would you swap the fake service for a real API?**
+`AppEnvironment.live()` constructs `FakeMarketService`. A `URLSessionMarketService`
+conforming to the same `MarketService` protocol replaces it on that one line. Nothing above
+the repository changes, and the tests keep their own fake. The fake was written with that
+constraint deliberately — simulated latency, an error toggle, decoding from bundled JSON —
+so the shape matches a real implementation.
+
+---
+
+## Concurrency
+
+**What does Swift 6 language mode actually change for you?**
+Strict concurrency checking is on, so data races become compile errors instead of runtime
+mysteries. Every type that crosses an isolation boundary has to be `Sendable`, and anything
+touching UI state has to be main-actor isolated. The compiler checks the reasoning you
+would otherwise be doing in your head.
+
+**You disabled MainActor-by-default. Why?**
+Xcode 26 defaults new projects to `SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor`, which makes
+every unannotated type implicitly main-actor. It is a reasonable default for a simple app,
+but it hides the thing this project is trying to demonstrate. With `nonisolated`, isolation
+has to be stated: `@MainActor` on view models and the router, `Sendable` on value types
+crossing boundaries. When Phase 3 adds a timer-driven publisher, the compiler enforces that
+its values reach the main actor safely — which is the whole exercise.
+
+**Where does `@MainActor` belong, and where doesn't it?**
+On UI-facing types: view models, `Router`, `AppEnvironment`. Not on pure value types or
+namespaces like `MoneyFormatter` — marking those main-actor would force callers onto the
+main thread for arithmetic, which is exactly backwards.
+
+---
+
+## SwiftUI and Observation
+
+**`@Observable` vs `ObservableObject` — what's the practical difference?**
+Granularity. Observation tracks the individual properties a view read, so a view rendering
+`marketPath` does not re-render when `portfolioPath` changes. `ObservableObject` fires
+`objectWillChange` for the whole object and every observer re-renders. Observation also
+collapses `@Published` / `@StateObject` / `@ObservedObject` into `@State` for ownership and
+`@Environment` for injection.
+
+**How do you handle navigation, and why that way?**
+A `Route` enum plus `NavigationStack(path:)`, with one `[Route]` array per tab held in an
+`@Observable` `Router`. Navigation becomes inspectable data: `RouterTests` asserts on push,
+pop, pop-to-root and cross-tab jumps without rendering a single view. Per-tab stacks are
+what makes tab switching feel native — your place in Market survives a trip to Portfolio.
+
+**There's a subtle SwiftUI bug you avoided in `CTButtonStyle`. What was it?**
+`ButtonStyle` is not a `View`, so `@Environment` inside `makeBody` does not track changes.
+Reading `\.isEnabled` there compiles and gives you the value once, then never updates —
+you get a disabled button that still looks enabled. The fix is to nest a private `View`
+inside `makeBody` and read the environment there.
+
+**Why hand-draw the sparkline instead of using Swift Charts?**
+Size and cost. At 46×24 points in a scrolling list, Swift Charts' axes, scales and
+accessibility tree are overhead for a shape that is eight line segments. A custom `Shape`
+composes much more cheaply. The full-size chart on Coin Detail does use Swift Charts,
+because there the framework's machinery is what you actually want.
+
+---
+
+## Correctness details
+
+**Why `Decimal` and not `Double` for prices?**
+Binary floating point cannot represent `0.1`. Summing a portfolio in `Double` accumulates
+error until the total is off by cents — visible to users and hard to explain. `Decimal` is
+base-10 and exact for the values money takes. `Double` is used only where it belongs:
+chart plotting, percentages, and the random walk in the ticker.
+
+**Your coin avatars are coloured by identifier. What went wrong the naive way?**
+Swift seeds `hashValue` randomly per process, so `hashValue % paletteCount` gives Bitcoin a
+different colour on every launch. The palette uses FNV-1a instead — small, stable across
+launches and platforms. There is a test pinning determinism, because it is the kind of bug
+that only shows up when someone relaunches and notices.
+
+**Your sparkline has a "flatness floor". Why?**
+Normalising `min…max` to the full height is correct arithmetic and wrong information: a
+stablecoin drifting by 0.004 % renders as a mountain range. Anything moving less than 0.1 %
+of its own magnitude is drawn as a centred line, which is what that series actually means.
+The tests cover both directions.
+
+**Why does the percentage formatter special-case values that round away?**
+`-0.001 %` renders as `-0.00%`, which reads as a loss that is not there. Rounding to the
+displayed precision *before* deciding the sign turns it into `0.00%`.
+
+---
+
+## Testing
+
+**What do you test, and what do you deliberately not test?**
+Pure logic (formatting, rounding, direction, geometry, valuation maths), observable state
+machines (the router; view-model transitions as they land), Combine pipeline behaviour, and
+repositories against an in-memory store. Not SwiftUI layout — the in-app design-system
+gallery is the manual check there — and not Apple's frameworks.
+
+**How do you test a debounced Combine pipeline without making the suite slow?**
+Inject the scheduler. The pipeline takes a scheduler rather than hardcoding
+`RunLoop.main`, so a test can advance time past the debounce window instantly and assert
+that three keystrokes produced one emission. A suite that sleeps for real time is slow and
+flaky at once.
+
+**Why is `locale` a parameter on your formatters?**
+So tests are deterministic. `.autoupdatingCurrent` means output follows the machine's
+region — the classic suite that passes on your Mac and fails in CI. Every formatting test
+passes `Locale(identifier: "en_US")` explicitly.
+
+**Why does `@main` check for a test bundle?**
+A unit-test bundle is hosted inside the app process, so `App.init` runs before the first
+test. Once SwiftData lands, an eagerly-built composition root would open the real on-disk
+store in a process whose tests build their own in-memory container — which surfaces as an
+unexplained SwiftData trap. The guard keeps the graph unbuilt under test.
+
+---
+
+## Design
+
+**How does the design system stay a system rather than a pile of views?**
+Everything visual comes from `Theme` — colour roles, a 4-point spacing scale, radii, a
+Dynamic-Type-based ramp, elevation and named animations. A raw number or hex value in a
+view is a review finding. Colours live in the asset catalog with explicit light and dark
+values, so appearance is defined once. Components take display models, never domain or
+persistence types.
+
+**What's the design-system gallery for?**
+It renders every component together on a real device, in the real appearance, at the user's
+real Dynamic Type size. That is where crowding and contrast problems actually surface — an
+Xcode preview shows one component in isolation and hides exactly those bugs. It found two
+during Phase 1: a market row whose name column collapsed to a one-character-per-line sliver
+when the price ran long, and a "flat" sparkline rendering as noise.
+
+**How do you handle accessibility beyond adding labels?**
+Direction is never colour alone — an arrow glyph and a spoken label carry it too. The type
+ramp is built on text styles so everything scales, and the market row drops its decorative
+sparkline above `.xLarge` rather than crushing the price. Looping animations check
+`accessibilityReduceMotion` and stop.
+
+---
+
+## Coming in later phases
+
+Combine operator choice and back-pressure, `Set<AnyCancellable>` lifetime, bridging Combine
+into Observation, SwiftData container lifetime, Swift Charts, and driving a live pipeline
+from user preferences.

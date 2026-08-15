@@ -1,0 +1,193 @@
+# Testing
+
+CryptoTracker uses [Swift Testing](https://developer.apple.com/documentation/testing)
+(`@Test`, `#expect`, `#require`) with protocol-based fakes. No XCTest unless a tool
+genuinely requires it.
+
+```bash
+xcodebuild test -scheme CryptoTracker -destination 'platform=iOS Simulator,name=iPhone 17 Pro'
+```
+
+---
+
+## Current coverage
+
+| Suite | What it pins down |
+|---|---|
+| `Router` | Per-tab stacks stay independent; push/pop/popToRoot; re-selecting a tab pops it to root; the `NavigationStack` binding round-trips |
+| `Money formatting` | Fraction digits by magnitude, compact suffixes, signed P/L, currency switching |
+| `Percent formatting` | Signed output, and that a value rounding away renders `0.00%` rather than `-0.00%` |
+| `Decimal helpers` | Rounding matches what the formatters render; clamping; the `Double` bridge |
+| `Price direction` | Up/down/flat from two prices and from a percentage; sub-cent moves are not flat |
+| `Sparkline geometry` | A real move spans the full height; a negligible move draws flat; empty and single-point series do not crash |
+| `Coin glyph palette` | Colour assignment is stable across calls — the regression test for using a seeded `hashValue` |
+| `Coin row model` | Sample data covers every direction and has unique identifiers |
+
+**36 tests, 8 suites.** Each later phase adds its own — see [ROADMAP.md](ROADMAP.md).
+
+---
+
+## What gets tested, and what doesn't
+
+Tested:
+
+- **Pure logic** — formatting, rounding, direction, geometry, sorting, valuation maths.
+- **Observable state machines** — the router today; view-model state transitions as they
+  land.
+- **Combine pipelines** (Phase 3) — that `debounce` coalesces rapid input, that
+  `combineLatest` re-derives on any input change, that `scan` emits the right direction.
+- **Repositories against an in-memory store** (Phase 4+).
+
+Not tested:
+
+- SwiftUI layout. The in-app design-system gallery is the manual check; snapshot testing
+  is noted as a future improvement.
+- Apple's frameworks.
+
+---
+
+## Conventions
+
+**Inject the locale.** Formatting helpers take `locale: Locale = .autoupdatingCurrent`,
+and every test passes `Locale(identifier: "en_US")`. A formatting suite that follows the
+machine's region passes locally and fails in CI.
+
+**Serialize `@MainActor` suites.** Swift Testing runs tests in parallel by default; suites
+driving main-actor types are marked `.serialized`.
+
+```swift
+@Suite("Router", .serialized)
+@MainActor
+struct RouterTests { }
+```
+
+**Bind before asserting.** `#expect(try call() == x)` fails to compile inside closures
+("errors thrown from here are not handled"). Bind first:
+
+```swift
+let value = try repository.thing(id: id)
+#expect(value == nil)
+```
+
+**Parameterise repetitive cases** with `arguments:` rather than writing five near-identical
+tests.
+
+---
+
+## SwiftData traps (from Phase 4 onward)
+
+These each cost a full debugging cycle somewhere. They are rules, not suggestions.
+
+### A `ModelContext` does not retain its `ModelContainer`
+
+**Symptom:** `EXC_BREAKPOINT` / `SIGTRAP` inside SwiftData on the first `insert`, `fetch`
+or `save`, with no error message. It usually crashes in tests while working in the app,
+and the runner reports `Restarting after unexpected exit, crash, or test timeout` and then
+`0 tests`.
+
+**Cause:** `mainContext` is owned by the container. A type holding only the context leaves
+the container unreferenced; it deallocates and the context dangles. The app survives by
+accident because the composition root holds the container in a `let`; a test factory that
+builds the container as a local does not.
+
+**Rule:** any type storing a `ModelContext` must also store its `ModelContainer`.
+
+```swift
+final class SwiftDataWatchlistRepository {
+    private let container: ModelContainer   // REQUIRED — keeps mainContext valid
+    private let context: ModelContext
+
+    init(container: ModelContainer) {
+        self.container = container
+        self.context = container.mainContext
+    }
+}
+```
+
+### The host app's `@main` runs during unit tests
+
+A unit-test bundle is hosted inside the app process, so `App.init` and any eagerly created
+composition root execute before the first test — opening the real on-disk store in a
+process whose tests build their own.
+
+**Rule:** build nothing in `@main` when hosting tests. Already in place:
+
+```swift
+static let isHostingTests: Bool = {
+    let environment = ProcessInfo.processInfo.environment
+    return environment["XCTestConfigurationFilePath"] != nil
+        || environment["XCTestBundlePath"] != nil
+}()
+
+@State private var environment: AppEnvironment? = CryptoTrackerApp.isHostingTests ? nil : .live()
+```
+
+### Give every SwiftData test its own in-memory container
+
+`ModelConfiguration(schema:isStoredInMemoryOnly: true)` per test. No disk, no shared
+state, no ordering dependencies.
+
+### `localizedStandardCompare` is for sorting, never equality
+
+It applies forced ordering, so strings differing only in case never return `.orderedSame`
+— duplicate detection built on it silently creates "Bitcoin" and "bitcoin" as separate
+records. Use it in `SortDescriptor`; for equality use:
+
+```swift
+a.compare(b, options: [.caseInsensitive, .diacriticInsensitive],
+          range: nil, locale: .current) == .orderedSame
+```
+
+(`localizedStandardContains` is fine for search — containment, not ordering.)
+
+### Every wait in an async test must be bounded
+
+An unbounded `await` on a stream turns a bug into a hung suite with no output, which costs
+far more to diagnose than a failed assertion. Wrap waits in a yield loop with a turn cap:
+
+```swift
+@MainActor @discardableResult
+func waitUntil(turns: Int = 1_000, _ condition: () -> Bool) async -> Bool {
+    for _ in 0..<turns {
+        if condition() { return true }
+        await Task.yield()
+    }
+    return condition()
+}
+```
+
+For an `AsyncStream`, consume it into a reference-type probe that records emissions and
+exposes `waitFor(count:)`, rather than awaiting a `mutating` iterator inline. This helper
+arrives with the first async test in Phase 2 rather than sitting unused here.
+
+### Diagnosing a silent SwiftData trap
+
+Nothing is printed. Read the crash report directly — the triggered thread's top frames name
+the calling method:
+
+```bash
+ls -t ~/Library/Logs/DiagnosticReports/ | head
+```
+
+Parse the `.ips` as JSON (skip the first line) and read `threads[triggered].frames`.
+
+---
+
+## Testing Combine pipelines (Phase 3)
+
+Pipelines are tested by driving inputs and collecting outputs, never by sleeping:
+
+```swift
+var received: [[MarketCoin]] = []
+let cancellable = viewModel.rowsPublisher.sink { received.append($0) }
+
+viewModel.searchText = "bit"
+viewModel.searchText = "bitc"
+viewModel.searchText = "bitco"
+// advance a test scheduler past the debounce window
+
+#expect(received.count == 1)   // debounce coalesced three keystrokes into one
+```
+
+The scheduler is injected so debounce windows are advanced deterministically rather than
+waited out — a suite that sleeps for real time is slow *and* flaky.

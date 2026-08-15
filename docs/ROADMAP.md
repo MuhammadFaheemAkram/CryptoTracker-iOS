@@ -1,0 +1,109 @@
+# Roadmap
+
+CryptoTracker is built in six phases, one commit each. A phase ships only when the project
+compiles, its tests pass, and its summary document is written.
+
+---
+
+## ✅ Phase 1 — Foundation
+
+`feat(app): setup cryptotracker foundation`
+
+Project configuration (iOS 17, Swift 6, strict concurrency, unit-test target), the design
+system, `Route` + `Router`, `AppEnvironment`, the four-tab shell with placeholder screens,
+and an in-app design-system gallery.
+
+→ [PHASE_1_SUMMARY.md](PHASE_1_SUMMARY.md)
+
+---
+
+## ⬜ Phase 2 — Models, fake seed, static market
+
+`feat(market): implement market list with fake data`
+
+- Domain models: `Coin`, `Quote`, `MarketCoin`, `Currency`, `SortOption`
+- `CoinDTO` + mappers, bundled `coins_seed.json` (~25–40 coins)
+- `MarketService` protocol, `FakeMarketService` with simulated latency and an error toggle
+- `MarketRepository`, `LoadMarketUseCase`
+- `MarketViewModel` rendering a **static** list with loading / empty / error states, a sort
+  menu and `.searchable`
+- Tests: seed loading, mapping, sorting
+
+New concepts: `async`/`await`, `Codable`, protocol-based fakes, explicit UI state enums.
+
+---
+
+## ⬜ Phase 3 — Live prices with Combine ★ the showcase
+
+`feat(prices): implement live price streams with combine`
+
+- `PriceTicker` — a `CurrentValueSubject` of `[CoinID: Quote]` nudged on an interval
+- `Publishers.CombineLatest4(quotes, debouncedSearch, sort, currency)` deriving the list
+- `scan` comparing each snapshot to the previous to emit a `PriceDirection` per coin
+- Green/red row flashes and `.contentTransition(.numericText())` roll-overs
+- Ticker start/stop tied to app lifecycle and the settings interval
+- Tests: derivation correctness, debounce coalescing, direction from `scan`
+- **`docs/COMBINE_PIPELINES.md`** — a marble-style explanation of every pipeline
+
+New concepts: Combine publishers and operators, `Set<AnyCancellable>` lifetime, scheduler
+injection, the Combine ↔ Observation bridge.
+
+---
+
+## ⬜ Phase 4 — Watchlist + coin detail + charts
+
+`feat(watchlist): add watchlist and coin detail charts`
+
+- SwiftData `WatchItem`, `WatchlistRepository`, star/unstar
+- Watchlist screen sharing `CoinRow` with Market, live against the same stream
+- Coin detail: live header, stat grid, and a Swift Charts price chart fed from a bounded
+  ring buffer of ticks
+- Tests: SwiftData repository against an in-memory container, tick-buffer bounds
+
+New concepts: SwiftData `@Model`, `ModelContainer`/`ModelContext` lifetime, Swift Charts,
+observing a store as a publisher.
+
+---
+
+## ⬜ Phase 5 — Portfolio with live valuation
+
+`feat(portfolio): implement portfolio with live valuation`
+
+- SwiftData `Holding`, `PortfolioRepository`, add/edit/remove sheets
+- `CombineLatest(quotes, holdings)` producing a `PortfolioValuation` on every tick
+- Live total value, per-position P/L, and an allocation donut chart
+- Tests: valuation maths — value, cost basis, profit, profit percentage
+
+New concepts: combining a stream with a store, sheet routing, `Decimal` arithmetic under
+continuous updates.
+
+---
+
+## ⬜ Phase 6 — Settings, documentation, CI
+
+`docs(project): finalize cryptotracker documentation and CI setup`
+
+- Fiat currency (reformats every price live), tick interval (restarts the ticker),
+  appearance — all behind a `SettingsStore`
+- Finalised `README`, `docs/*` including `DATA_MODEL.md`, `LEARNING_NOTES.md` and
+  `INTERVIEW_NOTES.md`
+- CI polish, animation polish, cleanup
+
+New concepts: `@AppStorage` behind a store, driving a live pipeline from user preferences.
+
+---
+
+## Beyond the six phases
+
+Ideas that would extend the app rather than complete it:
+
+- **Price alerts** — `UserNotifications` when a coin crosses a threshold, scheduled with
+  `BGTaskScheduler`.
+- **Widgets** — a WidgetKit extension showing watchlist prices.
+- **Real API** — a `URLSessionMarketService` behind the existing protocol, with the ticker
+  becoming a WebSocket stream. The architecture already assumes this is possible; it would
+  be good to prove it.
+- **Snapshot tests** for the design system.
+- **Localisation** via a string catalog — the formatters are already locale-aware.
+- **Local SPM package** for the design system, turning its "no domain imports" convention
+  into a compiler-enforced boundary.
