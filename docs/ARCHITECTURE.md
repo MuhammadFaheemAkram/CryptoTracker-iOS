@@ -109,9 +109,32 @@ Mappers sit between them. It looks like duplication until the JSON changes shape
 SwiftData needs a migration, or a designer asks for a different price format — at which
 point exactly one type moves.
 
+The cheapest demonstration is `CoinDTO.iconName`: the payload advertises artwork the app
+does not ship, because glyphs are generated from the coin identifier. The DTO keeps the
+field, because a DTO's job is to describe the payload truthfully. `CoinMapper` drops it,
+because deciding what the app needs is the mapper's job. Neither type is wrong; they answer
+different questions.
+
+`Coin` and `Quote` are split for the same reason from the other direction: one changes on
+every tick and the other never does. Phase 3's ticker publishes `[CoinID: Quote]`
+snapshots, and bundling the name and supply figures into that would mean re-sending static
+data forty times a second.
+
 `CoinRowModel` in particular takes `priceText: String`, not `price: Decimal`. That keeps
 currency and locale decisions in the view model, and lets the design system be reviewed
 in a gallery with no data layer behind it.
+
+### Money on the wire
+
+`coins_seed.json` transports prices as decimal **strings** — `"67240.50"`, not `67240.50`.
+A JSON number is an IEEE-754 double and cannot hold `0.1`, so decoding money through one
+bakes in error before the app has done anything. Real exchange APIs do the same.
+
+`CoinMapper` is therefore the only place that parses money, and it parses strictly, because
+`Decimal(string:)` has two failure modes that are silent rather than loud: it is
+locale-sensitive (`"67240.50"` → `6724050` under a comma separator), and it returns any
+valid *prefix* rather than `nil` (`"1,234.5 USD"` → `1`). The mapper validates the shape,
+then parses with `en_US_POSIX` pinned.
 
 ---
 
@@ -152,15 +175,20 @@ the app process, so `@main` runs before the first test. Once Phase 4 adds SwiftD
 eagerly-built graph would open the real on-disk store in a process whose tests build their
 own in-memory container.
 
-Every phase adds **one** line to `AppEnvironment` and nothing anywhere else:
+Every phase adds **one** layer to `AppEnvironment` and nothing anywhere else:
 
 ```text
-Phase 2  MarketService + MarketRepository + LoadMarketUseCase
+Phase 2  MarketService + MarketRepository + LoadMarketUseCase   ← done
 Phase 3  PriceTicker + ObserveQuotesUseCase
 Phase 4  ModelContainer + WatchlistRepository
 Phase 5  PortfolioRepository
 Phase 6  SettingsStore
 ```
+
+View models are built here too, via `makeMarketViewModel()` and friends, so a screen
+receives its dependencies rather than reaching for them. `RootView` calls those factories
+when it builds a tab root; each screen stores the result in `@State`, so an instance
+created on a later body pass is discarded rather than replacing the live one.
 
 ---
 

@@ -4,16 +4,32 @@ Captured on iPhone 17 Pro. Screens are added as their phase lands.
 
 ---
 
-## Phase 1 — Foundation
+## Phase 2 — The market list
 
-### Market
-
-The shell of the Market tab, in both appearances. Every colour comes from the asset
-catalog, so light and dark are defined together rather than patched afterwards.
+32 coins from the bundled seed: rank, brand-coloured glyph, ticker and name, a 7-day
+sparkline, the price and its 24h change. Every colour comes from the asset catalog, so
+light and dark are defined together rather than patched afterwards.
 
 | Light | Dark |
 |---|---|
 | ![Market, light appearance](screenshots/market-light.png) | ![Market, dark appearance](screenshots/market-dark.png) |
+
+Stablecoins draw as flat lines rather than noise: the sparkline treats movement below
+0.1 % of a series' own magnitude as flat, because normalising `min…max` to full height
+turns a 0.03 % drift into a mountain range.
+
+### Search
+
+Case- and diacritic-insensitive matching against both name and ticker. Searching "coin"
+finds Bitcoin, USD Coin, Dogecoin, Bitcoin Cash, Litecoin and Filecoin.
+
+![Market search](screenshots/market-search-dark.png)
+
+Debouncing arrives in Phase 3, along with the price stream that makes it matter.
+
+---
+
+## Phase 1 — Foundation
 
 ### Design system gallery
 
@@ -42,7 +58,6 @@ Preferences arrive in Phase 6; what ships now is the gallery link and an about s
 
 | Phase | Screens |
 |---|---|
-| 2 | Market list with seeded data — loading, empty and error states, sort menu, search |
 | 3 | Live prices: rows flashing green and red as the ticker moves them |
 | 4 | Watchlist, and coin detail with its Swift Charts price chart |
 | 5 | Portfolio with live totals and the allocation donut |

@@ -4,7 +4,7 @@ Every iOS and Swift concept CryptoTracker demonstrates, with the reason it is he
 than just the fact that it is. This document grows one section per phase and is finalised
 at the end of the project.
 
-**Current coverage: Phase 1.**
+**Current coverage: Phases 1–2.**
 
 ---
 
@@ -220,9 +220,119 @@ struct RouterTests {
 
 ---
 
+## `async`/`await`, and when *not* to use it
+
+```swift
+func coins() async throws -> [CoinDTO] {
+    try await Task.sleep(for: latency)
+    if shouldThrowError { throw AppError.network }
+    return try Self.decode(resourceName, from: bundle)
+}
+```
+
+One value, one call, `throws` for failure. No publisher, no subscription, no cancellable —
+because loading the seed is not a stream. The judgement is the point: Combine is for values
+that keep arriving, `async`/`await` for values that arrive once.
+
+**Cancellation is not failure.** `.task` cancels when a view disappears, so `Task.sleep`
+throws `CancellationError`. Lumping it in with real errors puts an error state on a screen
+the user deliberately left:
+
+```swift
+} catch is CancellationError {
+    return                      // deliberate; leave the state alone
+} catch {
+    state = .error(...)
+}
+```
+
+---
+
+## `Codable`, and the snake-case trap
+
+`JSONDecoder.keyDecodingStrategy = .convertFromSnakeCase` capitalises each
+underscore-separated component — including ones that start with digits:
+
+| JSON key | What the strategy produces | What you'd write in Swift |
+|---|---|---|
+| `price_change_percentage_24h` | `priceChangePercentage24H` | `priceChangePercentage24h` |
+| `sparkline_7d` | `sparkline7D` | `sparkline7d` |
+
+The mismatch is invisible at compile time and surfaces as a runtime `keyNotFound` naming
+the key you thought you had. `CoinDTO` spells its keys out instead, and a test pins each
+one.
+
+---
+
+## Strict `Decimal` parsing
+
+Two traps in one initialiser:
+
+```swift
+Decimal(string: "67240.50")                 // 6724050 under a comma-separator locale
+Decimal(string: "1,234.5 USD")              // 1 — any valid prefix, never nil
+```
+
+It is locale-sensitive *and* prefix-tolerant. A price quietly becoming a dollar is worse
+than a failed load, so `CoinMapper` validates the shape — optional sign, ASCII digits, at
+most one decimal point — then parses with `en_US_POSIX` pinned.
+
+This is why money is transported as strings in the first place: a JSON number is an
+IEEE-754 double, so `67240.50` cannot round-trip through one intact. Coinbase and Kraken
+send decimal quantities as strings for the same reason.
+
+---
+
+## Isolation on static members
+
+```swift
+@MainActor @Observable final class MarketViewModel {
+    nonisolated static func buildRows(...) -> [MarketCoin]
+}
+```
+
+`@MainActor` on a type isolates its **static** members too. Without `nonisolated`,
+`buildRows` cannot be called from a synchronous test — or, more importantly, from a Combine
+`map` running off the main actor in Phase 3. Pure functions should say so.
+
+---
+
+## Deriving state instead of mutating it
+
+The market rows are always a function of `(coins, quotes, query, sort)`. Nothing filters or
+appends to a stored array:
+
+```swift
+var searchText: String {
+    get { storedSearchText }
+    set { storedSearchText = newValue; rebuild() }
+}
+```
+
+A computed property with a side effect, because `@Observable` does not support `didSet` on
+its tracked storage. Phase 3 replaces the setter body with a `send` into a Combine subject
+and gains debouncing for free — the derivation function itself does not change.
+
+---
+
+## Searching, sorting and equality
+
+Three different jobs, three different APIs:
+
+| Job | API | Why |
+|---|---|---|
+| Search | `localizedStandardContains` | Case- and diacritic-insensitive containment |
+| Sort | `localizedStandardCompare` | Natural, locale-aware ordering |
+| Equality | `compare(_:options:range:locale:)` | `localizedStandardCompare` applies forced ordering, so strings differing only in case never return `.orderedSame` |
+
+Also: `sorted(by:)` is **not stable** in Swift. Two coins at the same price could swap
+places between renders, which reads as a bug and — once prices tick — makes rows jump.
+Every sort here falls back to rank.
+
+---
+
 ## Coming in later phases
 
-- `async`/`await`, `Task`, structured concurrency, `Codable` (Phase 2)
 - Combine: publishers, `combineLatest`, `debounce`, `scan`, `Set<AnyCancellable>`,
   scheduler injection (Phase 3)
 - SwiftData: `@Model`, `ModelContainer`, `@Query`, in-memory test containers (Phase 4)

@@ -55,14 +55,14 @@ Built in strict phases, one commit each.
 | Phase | Scope | Status |
 |------:|-------|--------|
 | 1 | Foundation — project config, design system, navigation, DI, app shell | ✅ Done |
-| 2 | Domain models, bundled seed, fake service, static market list | ⬜ Planned |
+| 2 | Domain models, bundled seed, fake service, static market list | ✅ Done |
 | 3 | **Live prices with Combine** — ticker, `CombineLatest4`, `scan` flashes | ⬜ Planned |
 | 4 | Watchlist (SwiftData) + coin detail with Swift Charts | ⬜ Planned |
 | 5 | Portfolio with live valuation + allocation donut | ⬜ Planned |
 | 6 | Settings, documentation, CI polish | ⬜ Planned |
 
 See [`docs/ROADMAP.md`](docs/ROADMAP.md) for the detail, and
-[`docs/PHASE_1_SUMMARY.md`](docs/PHASE_1_SUMMARY.md) for what landed in the current phase.
+[`docs/PHASE_2_SUMMARY.md`](docs/PHASE_2_SUMMARY.md) for what landed in the current phase.
 
 ---
 
@@ -150,7 +150,7 @@ CryptoTracker/
 │   ├── Common/       AppError, MoneyFormatter, PercentFormatter, extensions
 │   ├── DesignSystem/ Theme + components (CoinRow, Sparkline, CTButton, …)
 │   ├── Navigation/   AppTab, Route, Router
-│   ├── Networking/   MarketService protocol, FakeMarketService, DTOs, JSON seed   (Phase 2)
+│   ├── Networking/   MarketService protocol, FakeMarketService, DTOs, JSON seed
 │   ├── Prices/       PriceTicker — the Combine price engine                       (Phase 3)
 │   ├── Persistence/  ModelContainer, @Model types, stores                         (Phase 4)
 │   └── Storage/      SettingsStore                                                (Phase 6)
@@ -158,7 +158,7 @@ CryptoTracker/
 │   ├── Model/        Coin, Quote, MarketCoin, PortfolioPosition, PriceDirection…
 │   ├── Repository/   protocols
 │   └── UseCase/      one type per verb
-├── Data/             Mapper/, Repository/                                         (Phase 2+)
+├── Data/             Mapper/, Repository/
 ├── Feature/
 │   ├── Market/       MarketView + ViewModel + State
 │   ├── CoinDetail/   detail + price chart
@@ -203,12 +203,12 @@ protocol MarketService: Sendable {
 }
 
 final class FakeMarketService: MarketService {
-    private let shouldThrowError = false          // flip to exercise the error state
+    private let shouldThrowError: Bool            // flip to exercise the error state
 
     func coins() async throws -> [CoinDTO] {
-        try await Task.sleep(for: .milliseconds(600))   // simulated latency
+        try await Task.sleep(for: latency)              // simulated latency
         if shouldThrowError { throw AppError.network }
-        return try Self.decode("coins_seed")            // bundled JSON
+        return try Self.decode(resourceName, from: bundle)   // bundled JSON
     }
 }
 ```
@@ -216,6 +216,16 @@ final class FakeMarketService: MarketService {
 Swapping in a real `URLSession` implementation is a one-line change in `AppEnvironment`;
 no caller knows the difference. From the seed onward, the `PriceTicker` takes over and
 generates the movement.
+
+**Money travels as strings.** `coins_seed.json` sends prices as `"67240.50"`, not
+`67240.50`. A JSON number is an IEEE-754 double and cannot hold `0.1` exactly, so decoding
+money through one bakes in error — which is why Coinbase and Kraken transport decimal
+quantities as strings too. `CoinDTO` holds `String`, `CoinMapper` parses to `Decimal`, and
+money never passes through binary floating point.
+
+The mapper parses strictly, for two reasons that are easy to get wrong:
+`Decimal(string:)` is locale-sensitive (`"67240.50"` becomes `6724050` under a comma
+separator) and it accepts any valid *prefix* (`"1,234.5 USD"` returns `1`, not `nil`).
 
 ---
 
@@ -245,9 +255,10 @@ structs, never `@Model` objects, so persistence stays an implementation detail.
 xcodebuild test -scheme CryptoTracker -destination 'platform=iOS Simulator,name=iPhone 17 Pro'
 ```
 
-Coverage grows with each phase: navigation and formatting today, Combine pipeline
-behaviour (debounce coalescing, `combineLatest` derivation, `scan` direction) and
-SwiftData repositories as those land. Details in [`docs/TESTING.md`](docs/TESTING.md).
+**76 tests across 13 suites** today: navigation, formatting, seed decoding, mapping,
+service and repository behaviour, and the market derivation. Combine pipeline behaviour
+(debounce coalescing, `combineLatest` derivation, `scan` direction) and SwiftData
+repositories follow as those land. Details in [`docs/TESTING.md`](docs/TESTING.md).
 
 ---
 
@@ -262,6 +273,7 @@ SwiftData repositories as those land. Details in [`docs/TESTING.md`](docs/TESTIN
 | [INTERVIEW_NOTES.md](docs/INTERVIEW_NOTES.md) | Q&A tailored to this codebase |
 | [SCREENSHOTS.md](docs/SCREENSHOTS.md) | Screens as they land |
 | [PHASE_1_SUMMARY.md](docs/PHASE_1_SUMMARY.md) | Foundation phase write-up |
+| [PHASE_2_SUMMARY.md](docs/PHASE_2_SUMMARY.md) | Models, seed and the static market list |
 
 `docs/COMBINE_PIPELINES.md` (marble-style explanation of every stream) arrives with
 Phase 3, and `docs/DATA_MODEL.md` with Phase 4.
@@ -270,9 +282,9 @@ Phase 3, and `docs/DATA_MODEL.md` with Phase 4.
 
 ## Screenshots
 
-| Market | Design system gallery | Settings |
+| Market | Search | Design system gallery |
 |---|---|---|
-| ![Market](docs/screenshots/market-dark.png) | ![Design system gallery](docs/screenshots/design-system-dark.png) | ![Settings](docs/screenshots/settings-light.png) |
+| ![Market](docs/screenshots/market-dark.png) | ![Search](docs/screenshots/market-search-dark.png) | ![Design system gallery](docs/screenshots/design-system-dark.png) |
 
 More, including both appearances, in [`docs/SCREENSHOTS.md`](docs/SCREENSHOTS.md).
 

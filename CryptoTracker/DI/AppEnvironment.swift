@@ -14,11 +14,10 @@ import SwiftUI
 /// point ever constructs its own dependency, which is what makes a screen swappable with
 /// a fake in tests and previews.
 ///
-/// The graph is intentionally thin in Phase 1: navigation only. Each later phase adds one
-/// layer here and nowhere else:
+/// Swapping `FakeMarketService` for a `URLSessionMarketService` is a change to the default
+/// argument below and nothing else. Each remaining phase adds one layer here:
 ///
 /// ```text
-/// Phase 2  MarketService + MarketRepository + LoadMarketUseCase
 /// Phase 3  PriceTicker + ObserveQuotesUseCase
 /// Phase 4  ModelContainer + WatchlistRepository
 /// Phase 5  PortfolioRepository
@@ -29,18 +28,45 @@ import SwiftUI
 final class AppEnvironment {
     let router: Router
 
-    init(router: Router = Router()) {
+    // Data sources
+    let marketService: MarketService
+
+    // Repositories
+    let marketRepository: MarketRepository
+
+    // Use cases
+    let loadMarket: LoadMarketUseCase
+
+    init(
+        marketService: MarketService = FakeMarketService(),
+        router: Router = Router()
+    ) {
         self.router = router
+        self.marketService = marketService
+
+        let marketRepository = DefaultMarketRepository(service: marketService)
+        self.marketRepository = marketRepository
+        self.loadMarket = LoadMarketUseCase(repository: marketRepository)
     }
+
+    // MARK: - View models
+
+    /// View models are made here rather than by the views themselves, so a screen receives
+    /// its dependencies instead of reaching for them.
+    func makeMarketViewModel() -> MarketViewModel {
+        MarketViewModel(loadMarket: loadMarket)
+    }
+
+    // MARK: - Graphs
 
     /// The graph the shipping app runs on.
     static func live() -> AppEnvironment {
         AppEnvironment()
     }
 
-    /// The graph previews and tests run on. Identical today; it becomes the seam for
-    /// in-memory stores and deterministic fakes as soon as there is data to fake.
+    /// The graph previews and tests run on: same wiring, no simulated latency, so a canvas
+    /// renders content instead of a skeleton.
     static func preview() -> AppEnvironment {
-        AppEnvironment()
+        AppEnvironment(marketService: FakeMarketService(latency: .zero))
     }
 }

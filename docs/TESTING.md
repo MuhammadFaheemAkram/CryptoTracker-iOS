@@ -22,8 +22,24 @@ xcodebuild test -scheme CryptoTracker -destination 'platform=iOS Simulator,name=
 | `Sparkline geometry` | A real move spans the full height; a negligible move draws flat; empty and single-point series do not crash |
 | `Coin glyph palette` | Colour assignment is stable across calls — the regression test for using a seeded `hashValue` |
 | `Coin row model` | Sample data covers every direction and has unique identifiers |
+| `Bundled seed` | The seed decodes; every snake-case key maps; ranks and identifiers are unique; every transported decimal parses; money survives exactly; a missing resource is reported |
+| `Coin mapper` | Field mapping; injected timestamps; malformed decimals throw instead of becoming a prefix; parsing ignores device locale |
+| `Fake market service` | Serves the seed; the error toggle fails the call; a missing file surfaces as a resource error; the repository maps and propagates |
+| `Market row derivation` | Join, filter and sort — including whitespace trimming, unquoted coins being dropped, and rank tiebreaks across all four sort options |
+| `Market view model` | Load success and failure, retry, search and sort re-derivation, and that neither overwrites a loading or failed state |
 
-**36 tests, 8 suites.** Each later phase adds its own — see [ROADMAP.md](ROADMAP.md).
+**76 tests, 13 suites.** Each later phase adds its own — see [ROADMAP.md](ROADMAP.md).
+
+### Two bugs these suites caught before the app ran
+
+Both were invisible on inspection and would have shipped as "the screen is blank" or
+"the price is wrong":
+
+- `.convertFromSnakeCase` converts `price_change_percentage_24h` to
+  `priceChangePercentage24**H**` and `sparkline_7d` to `sparkline7**D**` — it capitalises
+  after digit groups. `CoinDTO` now spells its keys out, and `Bundled seed` pins each one.
+- `Decimal(string: "1,234.5 USD")` returns `1`, not `nil` — it takes any valid prefix. The
+  mapper now validates the shape first, and `Coin mapper` covers seven malformed inputs.
 
 ---
 
@@ -157,8 +173,11 @@ func waitUntil(turns: Int = 1_000, _ condition: () -> Bool) async -> Bool {
 ```
 
 For an `AsyncStream`, consume it into a reference-type probe that records emissions and
-exposes `waitFor(count:)`, rather than awaiting a `mutating` iterator inline. This helper
-arrives with the first async test in Phase 2 rather than sitting unused here.
+exposes `waitFor(count:)`, rather than awaiting a `mutating` iterator inline.
+
+Phase 2's async tests do not need it — `load()` is awaited directly, so there is nothing to
+poll. The helper arrives with Phase 3, where values arrive on a stream rather than as a
+return value.
 
 ### Diagnosing a silent SwiftData trap
 

@@ -3,7 +3,7 @@
 Questions this codebase invites, with answers grounded in the actual code. Grows one
 section per phase; finalised at the end of the project.
 
-**Current coverage: Phase 1.**
+**Current coverage: Phases 1–2.**
 
 ---
 
@@ -168,6 +168,70 @@ Direction is never colour alone — an arrow glyph and a spoken label carry it t
 ramp is built on text styles so everything scales, and the market row drops its decorative
 sparkline above `.xLarge` rather than crushing the price. Looping animations check
 `accessibilityReduceMotion` and stop.
+
+---
+
+## Data layer
+
+**Why transport money as strings rather than JSON numbers?**
+A JSON number is an IEEE-754 double, which cannot represent `0.1` exactly — so decoding
+`67240.50` through one and converting to `Decimal` bakes in the float's error. Coinbase and
+Kraken both send decimal quantities as strings for this reason. The DTO holds `String`, the
+mapper parses to `Decimal`, and money never touches binary floating point.
+
+**Talk me through a bug your tests caught that code review would have missed.**
+Two, both in Phase 2. First, `JSONDecoder`'s `.convertFromSnakeCase` capitalises after
+digit groups: `price_change_percentage_24h` becomes `priceChangePercentage24H` and
+`sparkline_7d` becomes `sparkline7D`. Any property named the way you'd naturally write it
+fails to decode, at runtime, with a `keyNotFound` pointing at the key you thought you had.
+Explicit `CodingKeys` removes the category.
+
+Second, `Decimal(string:)` accepts any valid prefix rather than returning `nil` —
+`"1,234.5 USD"` parses as `1`. A price silently becoming a dollar is far worse than a
+failed load, so the mapper validates the shape before parsing. It also pins `en_US_POSIX`,
+because `Decimal(string:)` is locale-sensitive and would read `"67240.50"` as `6724050`
+under a comma separator.
+
+**You have four types for one coin. Justify that.**
+`CoinDTO` mirrors the payload — including an `iconName` the app never uses. `Coin` and
+`Quote` mirror the problem. `CoinRowModel` mirrors the pixels and carries a pre-formatted
+price string. Each boundary absorbs one kind of change: a renamed JSON field touches the
+mapper, a currency change touches the display mapping, and neither touches the other. The
+unused `iconName` is the clearest illustration — deciding a payload field is irrelevant is
+the mapper's job, not the DTO's.
+
+**Why split `Coin` from `Quote`?**
+Because one of them changes and the other does not. Phase 3's ticker publishes a
+`[CoinID: Quote]` snapshot every interval; if price lived on `Coin`, every tick would
+re-send forty coins' worth of names and supply figures, and every consumer would have to
+diff them to find what actually moved.
+
+**Why is `MarketRepository` in the domain layer when it's implemented in data?**
+So the dependency arrow points inward. A use case depends on a description of what it
+needs; which implementation satisfies it is decided once, at the composition root. It is
+also what lets the 25 view-model tests run with no bundle, no JSON and no `Task.sleep`.
+
+---
+
+## Concurrency
+
+**When do you reach for `async`/`await` versus Combine?**
+`async`/`await` for one value: loading the seed is a call that returns or throws.
+Combine for values that keep arriving: the price ticker, debounced search, and any state
+derived from a stream over time. Using a publisher for a one-shot load buys nothing and
+costs a subscription to manage; using `async`/`await` for a stream means writing the
+buffering and cancellation yourself.
+
+**How do you handle task cancellation?**
+As a distinct case, not as an error. `.task` cancels when a view disappears, so
+`Task.sleep` throws `CancellationError`. Catching it separately and returning avoids
+putting an error state on a screen the user deliberately left.
+
+**Why is `buildRows` marked `nonisolated`?**
+`@MainActor` on a class isolates its static members too. Without `nonisolated`, the
+function could not be called from a synchronous test, and — more importantly — could not
+be called from a Combine `map` running off the main actor in Phase 3. Pure functions
+should declare that they are pure.
 
 ---
 

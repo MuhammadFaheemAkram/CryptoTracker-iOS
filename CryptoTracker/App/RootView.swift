@@ -12,6 +12,7 @@ import SwiftUI
 /// Destinations are resolved in exactly one place. A screen that wants to open a coin
 /// calls `router.showCoin(id:)` and never learns which view renders it.
 struct RootView: View {
+    @Environment(AppEnvironment.self) private var environment
     @Environment(Router.self) private var router
 
     var body: some View {
@@ -38,10 +39,14 @@ struct RootView: View {
         )
     }
 
+    /// Tab roots are built from the composition root, so a screen never reaches for its
+    /// own dependencies. The view models are held in each screen's `@State`, so the
+    /// instance created on a later body pass is discarded rather than replacing the live
+    /// one — tab switches keep their loaded content.
     @ViewBuilder
     private func root(for tab: AppTab) -> some View {
         switch tab {
-        case .market: MarketView()
+        case .market: MarketView(model: environment.makeMarketViewModel())
         case .watchlist: WatchlistView()
         case .portfolio: PortfolioView()
         case .settings: SettingsView()
@@ -58,6 +63,8 @@ struct RootView: View {
 }
 
 #Preview {
-    RootView()
-        .environment(AppEnvironment.preview().router)
+    let environment = AppEnvironment.preview()
+    return RootView()
+        .environment(environment)
+        .environment(environment.router)
 }

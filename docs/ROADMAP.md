@@ -17,19 +17,23 @@ and an in-app design-system gallery.
 
 ---
 
-## ⬜ Phase 2 — Models, fake seed, static market
+## ✅ Phase 2 — Models, fake seed, static market
 
 `feat(market): implement market list with fake data`
 
-- Domain models: `Coin`, `Quote`, `MarketCoin`, `Currency`, `SortOption`
-- `CoinDTO` + mappers, bundled `coins_seed.json` (~25–40 coins)
+- Domain models: `Coin`, `Quote`, `MarketCoin`, `MarketSeed`, `Currency`, `SortOption`
+- `CoinDTO` + `CoinMapper`, bundled `coins_seed.json` (32 coins, money as decimal strings)
 - `MarketService` protocol, `FakeMarketService` with simulated latency and an error toggle
-- `MarketRepository`, `LoadMarketUseCase`
+- `MarketRepository` (domain-owned protocol), `DefaultMarketRepository`, `LoadMarketUseCase`
 - `MarketViewModel` rendering a **static** list with loading / empty / error states, a sort
   menu and `.searchable`
-- Tests: seed loading, mapping, sorting
+- 40 new tests: seed decoding, mapping, service and repository behaviour, derivation
 
-New concepts: `async`/`await`, `Codable`, protocol-based fakes, explicit UI state enums.
+New concepts: `async`/`await`, cancellation vs failure, `Codable` with explicit
+`CodingKeys`, strict `Decimal` parsing, protocol-based fakes, explicit UI state enums,
+`nonisolated` pure functions on a `@MainActor` type.
+
+→ [PHASE_2_SUMMARY.md](PHASE_2_SUMMARY.md)
 
 ---
 
