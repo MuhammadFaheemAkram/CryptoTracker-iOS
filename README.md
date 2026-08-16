@@ -56,13 +56,18 @@ Built in strict phases, one commit each.
 |------:|-------|--------|
 | 1 | Foundation — project config, design system, navigation, DI, app shell | ✅ Done |
 | 2 | Domain models, bundled seed, fake service, static market list | ✅ Done |
-| 3 | **Live prices with Combine** — ticker, `CombineLatest4`, `scan` flashes | ⬜ Planned |
+| 3 | **Live prices with Combine** — ticker, `CombineLatest4`, `scan` flashes | ✅ Done |
 | 4 | Watchlist (SwiftData) + coin detail with Swift Charts | ⬜ Planned |
 | 5 | Portfolio with live valuation + allocation donut | ⬜ Planned |
 | 6 | Settings, documentation, CI polish | ⬜ Planned |
 
 See [`docs/ROADMAP.md`](docs/ROADMAP.md) for the detail, and
-[`docs/PHASE_2_SUMMARY.md`](docs/PHASE_2_SUMMARY.md) for what landed in the current phase.
+[`docs/PHASE_3_SUMMARY.md`](docs/PHASE_3_SUMMARY.md) for what landed in the current phase.
+
+**The market is live as of Phase 3.** Prices move on a timer, rows flash green and red as
+they change, search is debounced, and sorting and currency re-derive the list reactively —
+all through one `CombineLatest4`. Every pipeline is documented in
+[`docs/COMBINE_PIPELINES.md`](docs/COMBINE_PIPELINES.md).
 
 ---
 
@@ -151,7 +156,7 @@ CryptoTracker/
 │   ├── DesignSystem/ Theme + components (CoinRow, Sparkline, CTButton, …)
 │   ├── Navigation/   AppTab, Route, Router
 │   ├── Networking/   MarketService protocol, FakeMarketService, DTOs, JSON seed
-│   ├── Prices/       PriceTicker — the Combine price engine                       (Phase 3)
+│   ├── Prices/       PriceTicker — the Combine price engine
 │   ├── Persistence/  ModelContainer, @Model types, stores                         (Phase 4)
 │   └── Storage/      SettingsStore                                                (Phase 6)
 ├── Domain/
@@ -255,10 +260,15 @@ structs, never `@Model` objects, so persistence stays an implementation detail.
 xcodebuild test -scheme CryptoTracker -destination 'platform=iOS Simulator,name=iPhone 17 Pro'
 ```
 
-**76 tests across 13 suites** today: navigation, formatting, seed decoding, mapping,
-service and repository behaviour, and the market derivation. Combine pipeline behaviour
-(debounce coalescing, `combineLatest` derivation, `scan` direction) and SwiftData
-repositories follow as those land. Details in [`docs/TESTING.md`](docs/TESTING.md).
+**113 tests across 18 suites** today: navigation, formatting, seed decoding, mapping,
+service and repository behaviour, the market derivation, and the Combine pipelines —
+ticker emissions, `scan` directions, debounce coalescing and whole-pipeline re-derivation.
+SwiftData repositories follow in Phase 4.
+
+No test waits on a real timer: `PriceTicker` takes an injectable tick publisher, so a
+`PassthroughSubject` plays the clock and the suite runs in under half a second. Every wait
+is bounded, so a stalled stream fails loudly instead of hanging. Details in
+[`docs/TESTING.md`](docs/TESTING.md).
 
 ---
 
@@ -271,20 +281,24 @@ repositories follow as those land. Details in [`docs/TESTING.md`](docs/TESTING.m
 | [ROADMAP.md](docs/ROADMAP.md) | What each phase delivers |
 | [LEARNING_NOTES.md](docs/LEARNING_NOTES.md) | Every iOS/Swift concept the app demonstrates |
 | [INTERVIEW_NOTES.md](docs/INTERVIEW_NOTES.md) | Q&A tailored to this codebase |
+| **[COMBINE_PIPELINES.md](docs/COMBINE_PIPELINES.md)** | **Every stream, with marble diagrams and the operator choices behind them** |
 | [SCREENSHOTS.md](docs/SCREENSHOTS.md) | Screens as they land |
 | [PHASE_1_SUMMARY.md](docs/PHASE_1_SUMMARY.md) | Foundation phase write-up |
 | [PHASE_2_SUMMARY.md](docs/PHASE_2_SUMMARY.md) | Models, seed and the static market list |
+| [PHASE_3_SUMMARY.md](docs/PHASE_3_SUMMARY.md) | Live prices, and what the pipeline replaced |
 
-`docs/COMBINE_PIPELINES.md` (marble-style explanation of every stream) arrives with
-Phase 3, and `docs/DATA_MODEL.md` with Phase 4.
+`docs/DATA_MODEL.md` arrives with Phase 4.
 
 ---
 
 ## Screenshots
 
-| Market | Search | Design system gallery |
+| Live market | Live market | Search |
 |---|---|---|
-| ![Market](docs/screenshots/market-dark.png) | ![Search](docs/screenshots/market-search-dark.png) | ![Design system gallery](docs/screenshots/design-system-dark.png) |
+| ![Live market, dark](docs/screenshots/market-live-dark.png) | ![Live market, light](docs/screenshots/market-live-light.png) | ![Search](docs/screenshots/market-search-dark.png) |
+
+The tinted washes behind the prices are live flashes — green where the last tick raised the
+price, red where it lowered it. In the first frame the digits are caught mid-roll.
 
 More, including both appearances, in [`docs/SCREENSHOTS.md`](docs/SCREENSHOTS.md).
 

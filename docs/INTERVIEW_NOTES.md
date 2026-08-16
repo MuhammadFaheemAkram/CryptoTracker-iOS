@@ -3,7 +3,7 @@
 Questions this codebase invites, with answers grounded in the actual code. Grows one
 section per phase; finalised at the end of the project.
 
-**Current coverage: Phases 1–2.**
+**Current coverage: Phases 1–3.**
 
 ---
 
@@ -235,8 +235,79 @@ should declare that they are pure.
 
 ---
 
+## Combine
+
+**Why `combineLatest` rather than `merge` or `zip`?**
+The four inputs have different types and each represents a *current setting*, not an event.
+`merge` requires one type. `zip` pairs values positionally, so one price tick would consume
+one search value — type once and the market freezes until you type again.
+`combineLatest` means "recompute from the current state of everything", which is exactly
+what a derived list is.
+
+**`CombineLatest4` is the widest arity. What did you do with five inputs?**
+Paired the two that always travel together — the coin list and the quote stream — with an
+inner `CombineLatest`, and fed that as one input to the outer operator. Five real inputs,
+four slots.
+
+**What does `scan` give you that `map` cannot?**
+Memory of the previous value. Direction is a fact about two snapshots; `map` sees one at a
+time. `scan` threads an accumulator through the stream and emits at every step — `reduce`
+that reports as it goes. The comparison itself lives in a pure function,
+`QuoteSnapshot.advanced(to:)`, so the whole behaviour is testable without subscribing to
+anything.
+
+**`debounce` or `throttle` for search?**
+Debounce. It waits for a pause and emits the last value, so "b, bi, bit, bitc" costs one
+derivation. Throttle emits at most once per fixed window whether or not typing stopped,
+which fires a search mid-word. `removeDuplicates` after it drops the edits that end up
+where they started.
+
+**How do you test a timer-driven publisher without a slow, flaky suite?**
+Don't use a timer. `PriceTicker` takes a `TickPublisherFactory`; tests inject one returning
+a `PassthroughSubject` and send pulses by hand. The drift generator is injected too, so the
+walk moves in a known direction. The whole ticker suite runs in milliseconds. For the parts
+that genuinely are asynchronous — debounce, `receive(on:)` — every wait is bounded, so a
+stalled stream fails loudly instead of hanging.
+
+**How do you prove debounce actually coalesced?**
+By counting emissions, not by checking the final value — one derivation and four produce
+the same last value. `PublisherProbe` records every emission so the count can be asserted.
+
+**What's the retain-cycle risk in a Combine view model?**
+`sink { self.state = … }` stores a closure that strongly captures `self`, inside a
+`Set<AnyCancellable>` that `self` owns. The cycle keeps the view model alive forever — and
+with it a live subscription to a timer. `[weak self]` breaks it; the set is what cancels
+everything when the object does deallocate.
+
+**Why is every Combine surface `@MainActor`?**
+Combine predates `Sendable`, so its subjects and publishers carry no concurrency
+annotations. A nonisolated ticker would need `@unchecked Sendable` and a lock. Main-actor
+isolation is simpler and honest — the stream exists to drive UI at a one-to-five second
+cadence over a few dozen coins. Decoding and mapping, which would benefit from a background
+thread, stay nonisolated behind `MarketService`.
+
+**Is `receive(on:)` necessary if the sink already compiles?**
+Yes. `sink(receiveValue:)` takes a non-`@Sendable` closure, so a closure formed in a
+`@MainActor` method inherits that isolation and compiles — but the compiler cannot verify
+which thread the publisher delivers on. `receive(on:)` is what makes the assumption true
+rather than merely unchecked.
+
+**You re-derive 32 rows on every tick. Isn't that wasteful?**
+A filter, a sort and a format over 32 rows, once or twice a second, is microseconds. The
+alternative is diffing snapshots to patch individual rows — more code, more state, more ways
+to be wrong. At thousands of coins the answer changes, and the place to change it is the
+one `map`.
+
+**Tell me about a bug that only shows up after the app has been running a while.**
+Two, both in the ticker. Adding each tick's drift to the running 24h percentage looks right
+for a minute and then reports Bitcoin up 300 %, because a percentage of a moving base is not
+additive — it is recomputed from a baseline instead. And a pure random walk has unbounded
+variance, so an overnight session shows absurd prices; each tick now adds a small pull back
+toward the seeded price.
+
+---
+
 ## Coming in later phases
 
-Combine operator choice and back-pressure, `Set<AnyCancellable>` lifetime, bridging Combine
-into Observation, SwiftData container lifetime, Swift Charts, and driving a live pipeline
-from user preferences.
+SwiftData container lifetime, Swift Charts from an accumulated tick buffer, combining a
+stream with a store for live valuation, and driving a live pipeline from user preferences.

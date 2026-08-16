@@ -193,8 +193,9 @@ struct FakeMarketServiceTests {
     }
 
     @Test("The repository maps service output into domain models")
+    @MainActor
     func repositoryMaps() async throws {
-        let repository = DefaultMarketRepository(service: StubMarketService())
+        let repository = DefaultMarketRepository(service: StubMarketService(), ticker: PriceTicker())
         let seed = try await repository.loadSeed()
 
         #expect(seed.coins.count == 1)
@@ -202,9 +203,25 @@ struct FakeMarketServiceTests {
         #expect(seed.quotes["bitcoin"]?.price == Decimal(string: "67240.50")!)
     }
 
+    @Test("Loading seeds the live stream, so both halves start from the same prices")
+    @MainActor
+    func repositorySeedsTheTicker() async throws {
+        let ticker = PriceTicker()
+        let repository = DefaultMarketRepository(service: StubMarketService(), ticker: ticker)
+
+        #expect(ticker.snapshot.isEmpty)
+        _ = try await repository.loadSeed()
+
+        #expect(ticker.snapshot["bitcoin"]?.price == Decimal(string: "67240.50")!)
+    }
+
     @Test("A service failure propagates through the repository unchanged")
+    @MainActor
     func repositoryPropagatesFailure() async {
-        let repository = DefaultMarketRepository(service: StubMarketService(failure: .network))
+        let repository = DefaultMarketRepository(
+            service: StubMarketService(failure: .network),
+            ticker: PriceTicker()
+        )
 
         await #expect(throws: AppError.network) {
             try await repository.loadSeed()

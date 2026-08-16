@@ -40,6 +40,23 @@ struct MoneyFormatterTests {
         #expect(MoneyFormatter.fractionDigits(for: 0) == 2)
     }
 
+    @Test("Two stablecoins either side of a dollar render at the same precision")
+    func stablecoinsMatch() {
+        // The magnitude threshold used to fall between them: 1.0002 took two decimals and
+        // 0.9999 took four, so USDT and USDC looked like different kinds of asset.
+        let above = MoneyFormatter.price(Decimal(string: "1.0002")!, code: "USD", locale: usd)
+        let below = MoneyFormatter.price(Decimal(string: "0.9999")!, code: "USD", locale: usd)
+
+        #expect(above == "$1.00")
+        #expect(below == "$1.00")
+    }
+
+    @Test("A price genuinely below a dollar keeps its extra decimals")
+    func subDollarKeepsPrecision() {
+        #expect(MoneyFormatter.fractionDigits(for: Decimal(string: "0.5241")!) == 4)
+        #expect(MoneyFormatter.fractionDigits(for: Decimal(string: "0.994")!) == 4)
+    }
+
     @Test(
         "Large figures shorten with a unit suffix",
         arguments: [

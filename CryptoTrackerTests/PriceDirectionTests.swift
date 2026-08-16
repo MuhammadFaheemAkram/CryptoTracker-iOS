@@ -40,6 +40,15 @@ struct PriceDirectionTests {
         #expect(PriceDirection.from(percentChange: 0) == .flat)
     }
 
+    @Test("A change that rounds away to 0.00 % is flat, so no arrow contradicts the number")
+    func roundedAwayChangeIsFlat() {
+        // `PriceChangeBadge` derives its arrow from the rendered value. Without rounding
+        // first, USDC at -0.0004 % showed a red down arrow beside "0.00%".
+        #expect(PriceDirection.from(percentChange: PercentFormatter.rounded(-0.0004)) == .flat)
+        #expect(PriceDirection.from(percentChange: PercentFormatter.rounded(0.0004)) == .flat)
+        #expect(PriceDirection.from(percentChange: PercentFormatter.rounded(-0.02)) == .down)
+    }
+
     @Test("Glyph and spoken description exist for every case")
     func presentationIsExhaustive() {
         for direction in PriceDirection.allCases {

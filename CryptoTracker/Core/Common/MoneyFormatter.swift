@@ -17,10 +17,15 @@ enum MoneyFormatter {
     /// Fraction digits chosen from the magnitude of the price.
     ///
     /// $67,000 wants two decimals; SHIB at $0.0000241 needs six or the row reads "$0.00".
+    ///
+    /// The first comparison is made on the *rounded* value so the threshold does not fall
+    /// between two prices that display identically: USDT at 1.0002 and USDC at 0.9999 both
+    /// render as $1.00, and showing one of them as `$1.0000` makes two stablecoins side by
+    /// side look like different kinds of thing.
     static func fractionDigits(for value: Decimal) -> Int {
         let magnitude = abs(value)
         if magnitude == 0 { return 2 }
-        if magnitude >= 1 { return 2 }
+        if magnitude.rounded(2) >= 1 { return 2 }
         if magnitude >= Decimal(string: "0.01")! { return 4 }
         return 6
     }

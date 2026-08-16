@@ -4,7 +4,7 @@ Every iOS and Swift concept CryptoTracker demonstrates, with the reason it is he
 than just the fact that it is. This document grows one section per phase and is finalised
 at the end of the project.
 
-**Current coverage: Phases 1–2.**
+**Current coverage: Phases 1–3.**
 
 ---
 
@@ -331,10 +331,101 @@ Every sort here falls back to rank.
 
 ---
 
-## Coming in later phases
+## Combine — streams over time
 
-- Combine: publishers, `combineLatest`, `debounce`, `scan`, `Set<AnyCancellable>`,
-  scheduler injection (Phase 3)
+The full walkthrough, with marble diagrams for every pipeline, is in
+[COMBINE_PIPELINES.md](COMBINE_PIPELINES.md). The concepts:
+
+**`CurrentValueSubject` vs `PassthroughSubject`.** The first replays its current value to
+each new subscriber; the second only sends what arrives after subscription. A screen
+appearing mid-session must not wait five seconds for its first price, so the ticker uses
+the former. It is also what makes pausing free — on return, the latest snapshot replays.
+
+**Choosing between `combineLatest`, `merge` and `zip`:**
+
+| Operator | Behaviour | Use when |
+|---|---|---|
+| `merge` | Interleaves values of one type | Several sources of the same *event* |
+| `zip` | Pairs the *n*th value of each | Inputs advance in lockstep |
+| `combineLatest` | Latest of each, whenever any changes | Deriving from the current state of several settings |
+
+The market list uses `combineLatest`. `zip` would be a disaster here: one price tick would
+consume one search value, so typing once would freeze the market until you typed again.
+
+**`scan` for change detection.** `scan` is `reduce` that emits at every step. It threads an
+accumulator through the stream, which is what makes "did this price go up?" — a fact about
+*two* values — answerable in a stream of one.
+
+**`debounce` vs `throttle`.** Debounce waits for a pause and emits the last value; throttle
+emits at most once per window regardless. Search wants debounce — a fast typist should not
+have a query fired mid-word. `removeDuplicates` then drops edits that end where they
+started.
+
+**`Set<AnyCancellable>` is the lifetime.** When the owner deallocates, the set empties and
+every subscription cancels. `sink { [weak self] … }` is weak because the subscription is
+stored *on* the object it captures — a strong capture is a retain cycle that keeps a live
+timer alive forever.
+
+**Inject the clock and the scheduler.** `PriceTicker` takes a factory for its tick
+publisher and a closure for its drift, so tests play the clock by hand and the "random"
+walk moves in a known direction. The debounce scheduler and interval are parameters too.
+Anything a test would otherwise have to *wait* for should be an argument.
+
+---
+
+## Combine under Swift 6
+
+Combine predates `Sendable`. Its subjects and publishers carry no concurrency annotations,
+so there are two honest options: wrap them in `@unchecked Sendable` with a lock, or isolate
+them. This app isolates — the whole streaming surface is `@MainActor`, and the work that
+would benefit from a background thread stays nonisolated behind `MarketService`.
+
+Two things that follow:
+
+```swift
+.receive(on: scheduler)                     // not decoration
+.sink { [weak self] state in
+    self?.state = state                     // touches main-actor state
+}
+```
+
+`sink(receiveValue:)` takes a non-`@Sendable` closure, so one formed inside a `@MainActor`
+method inherits that isolation and compiles. The compiler cannot prove which thread the
+publisher delivers on — `receive(on:)` is what makes the assumption true.
+
+```swift
+@MainActor @Observable final class MarketViewModel {
+    nonisolated static func buildRows(...) -> [MarketCoin]
+}
+```
+
+`@MainActor` on a type isolates its **static** members too. Pure functions have to say
+`nonisolated` or they cannot be called from a background scheduler — or from a synchronous
+test.
+
+---
+
+## Modelling a simulation honestly
+
+Two bugs that only appear after the app has been running for a while, both avoided in
+`PriceTicker`:
+
+**Percentages of a moving base are not additive.** Adding each tick's drift to a running
+24h figure looks right for a minute and then reports Bitcoin up 300 %. The fix is to derive
+the implied price 24 hours ago once, and recompute against it:
+
+```text
+baseline  = seedPrice ÷ (1 + seedChange / 100)
+change24h = (price ÷ baseline − 1) × 100
+```
+
+**A random walk has unbounded variance.** Left running overnight it puts Bitcoin at four
+dollars or four million. A small pull back toward the seeded price on each tick keeps the
+walk wandering around a plausible number.
+
+---
+
+## Coming in later phases
 - SwiftData: `@Model`, `ModelContainer`, `@Query`, in-memory test containers (Phase 4)
 - Swift Charts: line and donut marks, animated updates (Phase 4–5)
 - `@AppStorage` behind a settings store (Phase 6)

@@ -37,20 +37,25 @@ New concepts: `async`/`await`, cancellation vs failure, `Codable` with explicit
 
 ---
 
-## ⬜ Phase 3 — Live prices with Combine ★ the showcase
+## ✅ Phase 3 — Live prices with Combine ★ the showcase
 
 `feat(prices): implement live price streams with combine`
 
-- `PriceTicker` — a `CurrentValueSubject` of `[CoinID: Quote]` nudged on an interval
+- `PriceTicker` — a `CurrentValueSubject` of `[CoinID: Quote]` nudged on an interval, with
+  mean reversion, per-coin volatility, and a 24h figure recomputed from a baseline
 - `Publishers.CombineLatest4(quotes, debouncedSearch, sort, currency)` deriving the list
 - `scan` comparing each snapshot to the previous to emit a `PriceDirection` per coin
 - Green/red row flashes and `.contentTransition(.numericText())` roll-overs
-- Ticker start/stop tied to app lifecycle and the settings interval
-- Tests: derivation correctness, debounce coalescing, direction from `scan`
-- **`docs/COMBINE_PIPELINES.md`** — a marble-style explanation of every pipeline
+- Ticker start/stop tied to `scenePhase`; `TickInterval` ready for the Phase 6 picker
+- 34 new tests: ticker emissions and lifetime, `scan` directions, debounce coalescing,
+  whole-pipeline re-derivation on every input
+- **[`docs/COMBINE_PIPELINES.md`](COMBINE_PIPELINES.md)** — a marble-style explanation of
+  every pipeline
 
 New concepts: Combine publishers and operators, `Set<AnyCancellable>` lifetime, scheduler
-injection, the Combine ↔ Observation bridge.
+and clock injection, the Combine ↔ Observation bridge, isolating Combine under Swift 6.
+
+→ [PHASE_3_SUMMARY.md](PHASE_3_SUMMARY.md)
 
 ---
 

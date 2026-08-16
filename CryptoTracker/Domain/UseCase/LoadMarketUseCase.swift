@@ -13,7 +13,8 @@ import Foundation
 /// can name, instead of a repository it could reach into for anything. The indirection
 /// looks thin here and earns its keep the moment loading also has to warm a cache or merge
 /// a watchlist — that grows *inside* this type rather than inside the view model.
-struct LoadMarketUseCase: Sendable {
+@MainActor
+struct LoadMarketUseCase {
     private let repository: MarketRepository
 
     init(repository: MarketRepository) {

@@ -25,10 +25,15 @@ xcodebuild test -scheme CryptoTracker -destination 'platform=iOS Simulator,name=
 | `Bundled seed` | The seed decodes; every snake-case key maps; ranks and identifiers are unique; every transported decimal parses; money survives exactly; a missing resource is reported |
 | `Coin mapper` | Field mapping; injected timestamps; malformed decimals throw instead of becoming a prefix; parsing ignores device locale |
 | `Fake market service` | Serves the seed; the error toggle fails the call; a missing file surfaces as a resource error; the repository maps and propagates |
-| `Market row derivation` | Join, filter and sort — including whitespace trimming, unquoted coins being dropped, and rank tiebreaks across all four sort options |
-| `Market view model` | Load success and failure, retry, search and sort re-derivation, and that neither overwrites a loading or failed state |
+| `Market row derivation` | Join, filter and sort — including whitespace trimming, unquoted coins being dropped, scan directions reaching the rows, and rank tiebreaks across all four sort options |
+| `Market row rendering` | Currency reaches the formatted price; identity and direction survive rendering |
+| `Market view model` | Load success and failure, retry, live ticks re-deriving, search/sort/currency composing, and that a failed refresh keeps the live list |
+| `Price ticker` | Replay on subscribe, the walk, mean reversion, the price floor, baseline-derived 24h change, start/stop, interval changes |
+| `Quote snapshot (scan)` | First snapshot flat, directions per tick, a new coin flat, sub-cent moves counted |
+| `Observe quotes use case` | The raw stream arrives wrapped in scan-derived directions |
+| `Search debounce` | Rapid input coalesces to one derivation; separate bursts emit separately; a no-op edit is dropped |
 
-**76 tests, 13 suites.** Each later phase adds its own — see [ROADMAP.md](ROADMAP.md).
+**113 tests, 18 suites.** Each later phase adds its own — see [ROADMAP.md](ROADMAP.md).
 
 ### Two bugs these suites caught before the app ran
 
@@ -172,12 +177,9 @@ func waitUntil(turns: Int = 1_000, _ condition: () -> Bool) async -> Bool {
 }
 ```
 
-For an `AsyncStream`, consume it into a reference-type probe that records emissions and
-exposes `waitFor(count:)`, rather than awaiting a `mutating` iterator inline.
-
-Phase 2's async tests do not need it — `load()` is awaited directly, so there is nothing to
-poll. The helper arrives with Phase 3, where values arrive on a stream rather than as a
-return value.
+For a stream, consume it into a reference-type probe that records emissions and exposes
+`waitForValues(_:)`, rather than awaiting a `mutating` iterator inline. Both live in
+`CryptoTrackerTests/Support/AsyncTestSupport.swift`.
 
 ### Diagnosing a silent SwiftData trap
 
@@ -192,21 +194,68 @@ Parse the `.ips` as JSON (skip the first line) and read `threads[triggered].fram
 
 ---
 
-## Testing Combine pipelines (Phase 3)
+## Testing Combine pipelines
 
-Pipelines are tested by driving inputs and collecting outputs, never by sleeping:
+Two rules, and everything follows from them.
+
+### Nothing waits on a real timer
+
+`PriceTicker` takes a `TickPublisherFactory`, so a test hands it a `PassthroughSubject` and
+plays the clock by hand. The drift generator is injected too, so the "random" walk moves in
+a known direction:
 
 ```swift
-var received: [[MarketCoin]] = []
-let cancellable = viewModel.rowsPublisher.sink { received.append($0) }
+let pulse = PassthroughSubject<Void, Never>()
+let ticker = PriceTicker(
+    seed: [...],
+    drift: { _, _ in 0.01 },                        // +1 %, not a coin flip
+    tickPublisher: { _ in pulse.eraseToAnyPublisher() }
+)
+let probe = PublisherProbe(ticker.quotes)
 
-viewModel.searchText = "bit"
-viewModel.searchText = "bitc"
-viewModel.searchText = "bitco"
-// advance a test scheduler past the debounce window
+ticker.start()
+pulse.send()
+ticker.stop()
+pulse.send()                                        // ignored
 
-#expect(received.count == 1)   // debounce coalesced three keystrokes into one
+#expect(probe.count == 2)                           // replay + the one tick before stopping
 ```
 
-The scheduler is injected so debounce windows are advanced deterministically rather than
-waited out — a suite that sleeps for real time is slow *and* flaky.
+The whole ticker suite runs in milliseconds and cannot flake.
+
+### Every wait is bounded
+
+Assertions downstream of `debounce` or `receive(on:)` genuinely have to wait — but never
+without a ceiling:
+
+```swift
+#expect(await waitUntil { model.state.rows.first?.direction == .down })
+```
+
+`waitUntil(timeout:)` returns `false` after two seconds, so a stalled stream fails loudly
+instead of hanging the suite with no output.
+
+### Counting emissions
+
+`PublisherProbe` records every value, which is the only way to prove `debounce` coalesced
+anything — the final value alone cannot distinguish one derivation from four:
+
+```swift
+subject.send("b"); subject.send("bi"); subject.send("bit"); subject.send("bitc")
+
+#expect(await probe.waitForValues(1))
+await settle(.milliseconds(120))        // room for stragglers, if any existed
+#expect(probe.values == ["bitc"])       // one derivation, not four
+```
+
+The debounce scheduler and interval are injected: production uses `DispatchQueue.main` and
+300 ms, tests use a window they can wait out. A suite that sleeps for real debounce windows
+is slow *and* flaky.
+
+### Prefer testing the pure function
+
+Most reactive behaviour here is a pure function called by an operator, not logic inside the
+operator closure. `QuoteSnapshot.advanced(to:)` is what `scan` calls, and
+`QuoteSnapshotTests` never subscribes to anything at all. The same is true of `buildRows`
+inside `map`. If a pipeline is hard to test, the usual cause is logic that should have been
+lifted out of the closure.

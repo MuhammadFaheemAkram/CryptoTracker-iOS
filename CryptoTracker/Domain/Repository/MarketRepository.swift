@@ -5,19 +5,50 @@
 //  Created by BitFuse on 16/08/2026.
 //
 
+import Combine
 import Foundation
 
-/// Access to market data, as the domain layer needs it.
+/// Access to market data, as the domain layer needs it: one load, then a stream.
 ///
 /// The protocol lives here rather than next to its implementation on purpose: use cases
 /// then depend on a description of what they need, and the concrete data source is a
 /// choice made once at the composition root. It is also what lets tests substitute a fake
-/// with no network, no bundle and no store.
+/// with no network, no bundle and no timer.
 ///
-/// Phase 3 adds the live side to this contract — an `AnyPublisher<[String: Quote], Never>`
-/// backed by the price ticker — so a single repository covers both the one-shot seed and
-/// the stream that follows it.
+/// The two halves are deliberately different shapes:
+///
+/// - `loadSeed()` is `async` because it produces **one** value and can fail.
+/// - `quotes` is a publisher because it produces **many** values and never fails.
+///
+/// Reaching for the wrong one is the mistake this split exists to prevent.
+///
+/// ### Isolation
+///
+/// `@MainActor` because the streaming half is Combine, whose `Subject` and `AnyPublisher`
+/// carry no `Sendable` annotations. Isolating the stream to the main actor avoids wrapping
+/// them in unchecked-Sendable boxes, and costs nothing: the I/O that would benefit from a
+/// background thread sits behind `MarketService`, which stays nonisolated.
+@MainActor
 protocol MarketRepository: Sendable {
-    /// Loads coin metadata together with an opening quote for each coin.
+
+    /// Loads coin metadata together with an opening quote for each coin, and seeds the
+    /// live stream with those prices so both halves start from the same numbers.
     func loadSeed() async throws -> MarketSeed
+
+    /// The live market: replays the current snapshot on subscribe, then emits on each tick.
+    var quotes: AnyPublisher<[String: Quote], Never> { get }
+
+    /// Whether the market is currently moving.
+    var isLive: Bool { get }
+
+    var interval: TickInterval { get }
+
+    /// Starts or resumes live updates at the current interval.
+    func startLiveUpdates()
+
+    /// Halts live updates — used when the app leaves the foreground.
+    func stopLiveUpdates()
+
+    /// Changes the cadence, restarting the stream if it is running.
+    func setInterval(_ interval: TickInterval)
 }

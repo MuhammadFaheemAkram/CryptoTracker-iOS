@@ -7,12 +7,12 @@
 
 import SwiftUI
 
-/// The market list.
+/// The live market list.
 ///
-/// The view is a renderer: it switches on one state value and sends intents. It holds no
-/// copy of the rows, does no filtering or sorting, and knows nothing about where coins come
-/// from. Phase 3 puts a live price stream behind the same view model and this file barely
-/// changes — which is the point of keeping derivation out of the body.
+/// The view is a renderer: it switches on one state value and sends intents. Between
+/// Phase 2 and Phase 3 the prices behind it started moving on a timer, search gained a
+/// debounce, and rows learned to flash — and this file gained a badge. That is the whole
+/// point of keeping derivation in the view model.
 struct MarketView: View {
     @State private var model: MarketViewModel
 
@@ -24,6 +24,9 @@ struct MarketView: View {
         content
             .navigationTitle(AppTab.market.title)
             .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    LiveBadge(isLive: model.isLive)
+                }
                 ToolbarItem(placement: .topBarTrailing) {
                     SortMenu(selection: $model.sortOption)
                 }
@@ -59,7 +62,7 @@ struct MarketView: View {
                 title: "No matches",
                 message: "Nothing in the market matches “\(model.searchText)”.",
                 actionTitle: "Clear search",
-                action: { model.searchText = "" }
+                action: { model.clearSearch() }
             )
             .frame(maxHeight: .infinity)
 
@@ -71,18 +74,18 @@ struct MarketView: View {
         }
     }
 
-    private func list(_ rows: [MarketCoin]) -> some View {
+    private func list(_ rows: [CoinRowModel]) -> some View {
         List {
             Section {
                 ForEach(rows) { row in
                     NavigationLink(value: Route.coinDetail(id: row.id)) {
-                        CoinRow(model: CoinRowModel(row, currency: model.currency))
+                        CoinRow(model: row)
                     }
                     .listRowBackground(Color.clear)
                     .listRowSeparatorTint(Theme.Colors.separator)
                 }
             } footer: {
-                Text("\(rows.count) coins · seeded from bundled JSON. Live prices arrive in Phase 3.")
+                Text("\(rows.count) coins · prices simulated by a Combine ticker")
                     .font(Theme.Typography.caption)
                     .foregroundStyle(Theme.Colors.textTertiary)
                     .frame(maxWidth: .infinity, alignment: .center)
@@ -95,9 +98,51 @@ struct MarketView: View {
     }
 }
 
-#Preview("Market") {
-    NavigationStack {
-        MarketView(model: AppEnvironment.preview().makeMarketViewModel())
+/// A pulsing dot that says the market is moving.
+///
+/// Worth its few lines: without it, a paused ticker and a market that happens to be flat
+/// look identical, and the user has no way to tell the difference.
+private struct LiveBadge: View {
+    let isLive: Bool
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isPulsing = false
+
+    var body: some View {
+        HStack(spacing: Theme.Spacing.xs) {
+            Circle()
+                .fill(isLive ? Theme.Colors.positive : Theme.Colors.textTertiary)
+                .frame(width: 6, height: 6)
+                .opacity(isLive && isPulsing && !reduceMotion ? 0.35 : 1)
+                .animation(
+                    isLive && !reduceMotion
+                        ? .easeInOut(duration: 0.9).repeatForever(autoreverses: true)
+                        : .default,
+                    value: isPulsing
+                )
+            Text(isLive ? "Live" : "Paused")
+                .font(Theme.Typography.caption2)
+                .foregroundStyle(isLive ? Theme.Colors.positive : Theme.Colors.textTertiary)
+                // Toolbars hand leading items a minimal width, which truncates "Live" to
+                // an ellipsis. `fixedSize` keeps the label whole.
+                .fixedSize()
+        }
+        .padding(.horizontal, Theme.Spacing.sm)
+        .padding(.vertical, 4)
+        .background(
+            (isLive ? Theme.Colors.positiveSoft : Theme.Colors.surfaceMuted),
+            in: Capsule(style: .continuous)
+        )
+        .onAppear { isPulsing = true }
+        .accessibilityLabel(isLive ? "Prices are updating live" : "Live updates paused")
     }
-    .environment(AppEnvironment.preview().router)
+}
+
+#Preview("Market") {
+    let environment = AppEnvironment.preview()
+    return NavigationStack {
+        MarketView(model: environment.makeMarketViewModel())
+    }
+    .environment(environment)
+    .environment(environment.router)
 }

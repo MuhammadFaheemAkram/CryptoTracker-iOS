@@ -92,6 +92,13 @@ publisher.
 }
 ```
 
+The `Set<AnyCancellable>` is the lifetime: when the view model deallocates, the set empties,
+the subscriptions cancel and the ticker loses its subscriber. Nothing has to remember to
+tear down.
+
+Every pipeline is documented, with marble diagrams and the reasoning behind each operator
+choice, in [COMBINE_PIPELINES.md](COMBINE_PIPELINES.md).
+
 ---
 
 ## Model separation
@@ -200,15 +207,31 @@ That last setting is a choice. Xcode 26 defaults new projects to MainActor-by-de
 which makes unannotated types implicitly main-actor isolated. Turning it off means
 isolation has to be stated:
 
-- **`@MainActor`** — `Router`, `AppEnvironment`, every view model. Anything that touches
-  UI state.
-- **`Sendable`** — `Coin`, `Quote`, `PriceDirection`, `CoinRowModel`, `Route`, `AppTab`.
-  Anything that crosses an isolation boundary.
-- **`nonisolated`** — pure functions and value-type namespaces such as `MoneyFormatter`.
+- **`@MainActor`** — `Router`, `AppEnvironment`, every view model, and the whole Combine
+  surface: `PriceTicker`, `MarketRepository`, the use cases.
+- **`Sendable`** — `Coin`, `Quote`, `QuoteSnapshot`, `PriceDirection`, `CoinRowModel`,
+  `Route`, `AppTab`. Anything that crosses an isolation boundary.
+- **`nonisolated`** — pure functions: `buildRows`, `render`, `sorted`, `matches`, and
+  value-type namespaces such as `MoneyFormatter`.
 
-The payoff arrives in Phase 3, when a timer-driven publisher starts producing values that
-have to reach the main actor safely. The compiler checks that reasoning rather than the
-author remembering it.
+### Why Combine is main-actor isolated
+
+Combine predates `Sendable`. `CurrentValueSubject`, `AnyPublisher` and `AnyCancellable`
+carry no concurrency annotations, so a nonisolated ticker would need `@unchecked Sendable`
+and a lock around its state. Isolating the whole streaming surface to the main actor is
+simpler and truthful: it exists to drive UI at a one-to-five second cadence over a few dozen
+coins. The work that would actually benefit from a background thread — decoding and mapping
+the seed — stays nonisolated behind `MarketService`.
+
+Two consequences worth knowing:
+
+- **`receive(on:)` is not decoration.** The `sink` closure touches main-actor state. Because
+  `sink(receiveValue:)` takes a non-`@Sendable` closure, one formed in a `@MainActor` method
+  inherits that isolation and compiles — but the compiler cannot prove which thread the
+  publisher delivers on. `.receive(on:)` is what makes the assumption true.
+- **`@MainActor` on a type isolates its static members too.** That is why the pure
+  derivation functions are explicitly `nonisolated`: without it they could not be called
+  from a background scheduler, or from a synchronous test.
 
 ---
 

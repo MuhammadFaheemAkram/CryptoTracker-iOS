@@ -24,7 +24,11 @@ struct PriceChangeBadge: View {
     var style: Style = .filled
     var showsArrow: Bool = true
 
-    private var direction: PriceDirection { .from(percentChange: percent) }
+    /// Derived from the value *as rendered*. A change of -0.0004 % displays as `0.00%`, and
+    /// pairing that with a red down arrow tells the user two contradictory things.
+    private var direction: PriceDirection {
+        .from(percentChange: PercentFormatter.rounded(percent))
+    }
 
     var body: some View {
         HStack(spacing: 2) {

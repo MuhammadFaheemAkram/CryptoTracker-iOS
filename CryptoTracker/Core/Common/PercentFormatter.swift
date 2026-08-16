@@ -41,11 +41,18 @@ enum PercentFormatter {
         return number + "%"
     }
 
-    /// Rounds to the precision that will actually be displayed, so sign decisions are
-    /// made on the rendered value rather than the raw one.
-    private static func round(_ value: Double, to fractionDigits: Int) -> Double {
+    /// Rounds to the precision that will actually be displayed, so sign decisions — and
+    /// the arrow glyph next to them — are made on the rendered value rather than the raw
+    /// one.
+    ///
+    /// Without this, a change of `-0.0004` renders as `0.00%` beside a red down arrow.
+    static func rounded(_ value: Double, fractionDigits: Int = 2) -> Double {
         guard value.isFinite else { return 0 }
         let scale = pow(10.0, Double(fractionDigits))
         return (value * scale).rounded() / scale
+    }
+
+    private static func round(_ value: Double, to fractionDigits: Int) -> Double {
+        rounded(value, fractionDigits: fractionDigits)
     }
 }

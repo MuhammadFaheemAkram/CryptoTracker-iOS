@@ -9,7 +9,60 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-Phases 3–6 — see [`docs/ROADMAP.md`](docs/ROADMAP.md).
+Phases 4–6 — see [`docs/ROADMAP.md`](docs/ROADMAP.md).
+
+---
+
+## [0.3.0] — 2026-08-16 — Phase 3: Live Prices with Combine
+
+### Added
+
+**The price stream**
+- `PriceTicker` — a `CurrentValueSubject<[CoinID: Quote], Never>` driven by a run-loop timer
+  in `.common` mode, so ticks keep arriving while the list is being scrolled
+- A mean-reverting random walk whose volatility follows each coin's own 24h move, so
+  stablecoins stay flat and Solana still moves
+- 24h change recomputed from a baseline derived at seed time, never accumulated
+- Injectable tick publisher and drift generator, so tests drive time and randomness by hand
+- `TickInterval` (fast / standard / relaxed / paused) as a domain type
+
+**Reactive derivation**
+- `QuoteSnapshot` with a pure `advanced(to:)`, and `ObserveQuotesUseCase` applying `scan`
+  to turn the raw stream into one that knows which way each price moved
+- `MarketViewModel` rebuilt as `CombineLatest4` over five inputs — coins, quotes with
+  directions, debounced search, sort order and currency
+- 300 ms `debounce` + `removeDuplicates` on search, with the scheduler and interval injected
+- `MarketRepository` extended with the streaming half of the contract
+
+**App**
+- Ticker start/stop driven by `scenePhase`
+- A pulsing "Live" badge, so a paused ticker and a flat market are distinguishable
+
+**Tests**
+- 34 new (113 total, 18 suites): ticker emission, walk behaviour, 24h maths, start/stop,
+  `scan` directions, debounce coalescing, and re-derivation on every pipeline input
+- `AsyncTestSupport`: bounded `waitUntil`, `settle`, and a `PublisherProbe` that records
+  emissions so counts can be asserted
+
+**Documentation**
+- `docs/COMBINE_PIPELINES.md` — marble diagrams and operator rationale for every stream
+
+### Changed
+
+- `MarketState.loaded` now carries `[CoinRowModel]` rather than `[MarketCoin]`, so currency
+  is a genuine pipeline input rather than something the view reapplies on each render
+- `MarketViewModel.buildRows` gained a `directions` parameter; the derivation logic itself
+  is unchanged from Phase 2
+
+### Fixed
+
+- A failed refresh no longer blanks a live list — `load()` only shows the skeleton when
+  there is nothing to show
+- `PriceChangeBadge` derives its arrow from the *rendered* percentage, so a change of
+  -0.0004 % no longer shows a red down arrow beside "0.00%"
+- `MoneyFormatter` compares the rounded magnitude against its threshold, so USDT at 1.0002
+  and USDC at 0.9999 both render as `$1.00` instead of `$1.00` and `$1.0000`
+- The "Live" toolbar badge no longer truncates to an ellipsis
 
 ---
 

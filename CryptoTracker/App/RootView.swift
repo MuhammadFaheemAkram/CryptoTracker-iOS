@@ -14,6 +14,7 @@ import SwiftUI
 struct RootView: View {
     @Environment(AppEnvironment.self) private var environment
     @Environment(Router.self) private var router
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         TabView(selection: tabSelection) {
@@ -27,6 +28,19 @@ struct RootView: View {
             }
         }
         .tint(Theme.Colors.accent)
+        .onChange(of: scenePhase) { _, phase in
+            // The market follows the app. A timer that keeps ticking in the background
+            // spends battery computing prices nobody can see, and the `CurrentValueSubject`
+            // replays the latest snapshot the moment the user returns.
+            switch phase {
+            case .active:
+                environment.resumeLiveUpdates()
+            case .inactive, .background:
+                environment.pauseLiveUpdates()
+            @unknown default:
+                break
+            }
+        }
     }
 
     /// Routing tab taps through the router rather than binding `selectedTab` directly

@@ -5,6 +5,7 @@
 //  Created by BitFuse on 16/08/2026.
 //
 
+import Combine
 import Foundation
 @testable import CryptoTracker
 
@@ -115,13 +116,23 @@ enum TestMarket {
 
 // MARK: - Fakes
 
-/// A `MarketRepository` that returns whatever the test tells it to.
+/// A `MarketRepository` that returns whatever the test tells it to, and whose "live"
+/// stream is driven by hand.
 ///
 /// Conforming to the domain protocol rather than subclassing anything real is what keeps
-/// view-model tests free of the bundle, JSON and `Task.sleep`.
-struct StubMarketRepository: MarketRepository {
+/// view-model tests free of the bundle, JSON and timers. `emit(_:)` stands in for a tick,
+/// so a test can move the market one step at a time instead of waiting for one.
+@MainActor
+final class StubMarketRepository: MarketRepository {
     var result: Result<MarketSeed, AppError>
-    var delay: Duration = .zero
+    var delay: Duration
+
+    private let subject = CurrentValueSubject<[String: Quote], Never>([:])
+
+    private(set) var isLive = false
+    private(set) var interval: TickInterval = .standard
+    private(set) var startCount = 0
+    private(set) var stopCount = 0
 
     init(seed: MarketSeed = TestMarket.seed, delay: Duration = .zero) {
         self.result = .success(seed)
@@ -133,11 +144,47 @@ struct StubMarketRepository: MarketRepository {
         self.delay = delay
     }
 
+    var quotes: AnyPublisher<[String: Quote], Never> { subject.eraseToAnyPublisher() }
+
     func loadSeed() async throws -> MarketSeed {
         if delay > .zero {
             try await Task.sleep(for: delay)
         }
-        return try result.get()
+        let seed = try result.get()
+        subject.send(seed.quotes)
+        return seed
+    }
+
+    func startLiveUpdates() {
+        isLive = true
+        startCount += 1
+    }
+
+    func stopLiveUpdates() {
+        isLive = false
+        stopCount += 1
+    }
+
+    func setInterval(_ interval: TickInterval) {
+        self.interval = interval
+    }
+
+    /// Pushes a snapshot into the stream, exactly as a tick would.
+    func emit(_ quotes: [String: Quote]) {
+        subject.send(quotes)
+    }
+
+    /// Convenience: move one coin's price and republish everything else unchanged.
+    func move(_ coinID: String, to price: Decimal, change24hPct: Double? = nil) {
+        var next = subject.value
+        guard let existing = next[coinID] else { return }
+        next[coinID] = Quote(
+            coinID: coinID,
+            price: price,
+            change24hPct: change24hPct ?? existing.change24hPct,
+            updatedAt: existing.updatedAt.addingTimeInterval(1)
+        )
+        subject.send(next)
     }
 }
 

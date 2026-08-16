@@ -4,6 +4,29 @@ Captured on iPhone 17 Pro. Screens are added as their phase lands.
 
 ---
 
+## Phase 3 — A market that moves
+
+Both frames were captured from a running app, a fraction of a second apart. The tinted
+washes behind the prices are live flashes: green where the last tick raised the price, red
+where it lowered it. In the dark frame you can see the digits mid-roll — that is
+`.contentTransition(.numericText())` animating between two values rather than swapping them.
+
+| Light | Dark |
+|---|---|
+| ![Live market, light appearance](screenshots/market-live-light.png) | ![Live market, dark appearance](screenshots/market-live-dark.png) |
+
+Details worth noticing:
+
+- **The flash and the badge disagree, correctly.** Bitcoin's price cell flashes red in the
+  dark frame while its badge reads +2.34 %. The flash reports the *last tick*; the badge
+  reports *24 hours*. They measure different things.
+- **The stablecoins hold.** USDT and USDC sit at $1.00 with flat sparklines while Solana
+  swings 5–8 %. Drift scales with each coin's own 24h move, so quiet coins stay quiet.
+- **The Live badge.** Its dot pulses while the ticker runs and goes grey when the app
+  leaves the foreground — without it, a paused market and a flat one look identical.
+
+---
+
 ## Phase 2 — The market list
 
 32 coins from the bundled seed: rank, brand-coloured glyph, ticker and name, a 7-day
@@ -58,7 +81,6 @@ Preferences arrive in Phase 6; what ships now is the gallery link and an about s
 
 | Phase | Screens |
 |---|---|
-| 3 | Live prices: rows flashing green and red as the ticker moves them |
 | 4 | Watchlist, and coin detail with its Swift Charts price chart |
 | 5 | Portfolio with live totals and the allocation donut |
 | 6 | Settings with currency, tick interval and appearance |

@@ -5,105 +5,191 @@
 //  Created by BitFuse on 16/08/2026.
 //
 
+import Combine
 import Foundation
 
 /// Drives the Market screen.
 ///
-/// The rows shown are a *derivation* of four inputs — the loaded coins, their quotes, the
-/// search query and the sort order — never a mutable array the screen edits in place. That
-/// discipline is why `buildRows` is a pure static function: this phase calls it from a
-/// property setter, and Phase 3 hands the identical function to a Combine
-/// `CombineLatest4`, deleting the imperative plumbing below without touching the logic.
+/// The rows on screen are a **derivation of five inputs** — the loaded coins, the live
+/// quote stream, the search query, the sort order and the currency — expressed as one
+/// Combine pipeline. Nothing appends to or filters a stored array; when any input changes,
+/// the whole list is recomputed from scratch.
+///
+/// ```text
+///  coins ────────────┐
+///                    ├─ CombineLatest ─┐
+///  quotes + scan ────┘                 │
+///                                      ├──────────┐
+///  searchText ─ debounce ─ dedupe ─────┤          │
+///                                      ├─ CombineLatest4 ─ map ─ receive(on:) ─ sink
+///  sortOption ─ dedupe ────────────────┤                    │
+///                                      │              derive → render
+///  currency ─── dedupe ────────────────┘                    │
+///                                                           ▼
+///                                                       MarketState
+/// ```
+///
+/// Phase 2 did the same job with a property setter that called `rebuild()`. That worked
+/// for two inputs on a static list; it does not survive a third input arriving on a timer.
+/// The whole of that imperative plumbing is gone — the derivation function it called is
+/// unchanged.
+///
+/// Full write-up in `docs/COMBINE_PIPELINES.md`.
 @MainActor
 @Observable
 final class MarketViewModel {
     private(set) var state: MarketState = .loading
-    private(set) var currency: Currency
 
-    /// Bound to `.searchable`. Assigning re-derives the rows.
-    ///
-    /// A computed property with a side effect rather than `didSet`, which `@Observable`
-    /// does not support on its tracked storage. Phase 3 replaces the body of this setter
-    /// with a `send` into a Combine subject — and gains debouncing for free.
+    /// Bound to `.searchable`. Feeds the pipeline; the debounce lives there, not here.
     var searchText: String {
-        get { storedSearchText }
-        set {
-            guard newValue != storedSearchText else { return }
-            storedSearchText = newValue
-            rebuild()
-        }
+        get { searchSubject.value }
+        set { searchSubject.send(newValue) }
     }
 
-    /// Bound to the sort menu. Assigning re-derives the rows.
+    /// Bound to the sort menu.
     var sortOption: SortOption {
-        get { storedSortOption }
-        set {
-            guard newValue != storedSortOption else { return }
-            storedSortOption = newValue
-            rebuild()
-        }
+        get { sortSubject.value }
+        set { sortSubject.send(newValue) }
     }
 
-    private var storedSearchText = ""
-    private var storedSortOption: SortOption = .rank
+    /// Fixed to USD until Phase 6 hands over a settings store; the pipeline already treats
+    /// it as a live input, so that change is one line here and nothing anywhere else.
+    var currency: Currency { currencySubject.value }
 
-    private var coins: [Coin] = []
-    private var quotes: [String: Quote] = [:]
-    private var hasLoaded = false
+    /// Whether the market is currently moving — drives the "Live" badge.
+    var isLive: Bool { repository.isLive }
+
+    // MARK: - Pipeline inputs
+
+    private let searchSubject = CurrentValueSubject<String, Never>("")
+    private let sortSubject = CurrentValueSubject<SortOption, Never>(.rank)
+    private let currencySubject = CurrentValueSubject<Currency, Never>(.usd)
+    private let coinsSubject = CurrentValueSubject<[Coin], Never>([])
+
+    // MARK: - Dependencies
 
     private let loadMarket: LoadMarketUseCase
+    private let observeQuotes: ObserveQuotesUseCase
+    private let repository: MarketRepository
+    private let debounceInterval: DispatchQueue.SchedulerTimeType.Stride
+    private let scheduler: DispatchQueue
 
-    init(loadMarket: LoadMarketUseCase, currency: Currency = .usd) {
+    private var cancellables = Set<AnyCancellable>()
+    private var hasLoaded = false
+
+    init(
+        loadMarket: LoadMarketUseCase,
+        observeQuotes: ObserveQuotesUseCase,
+        repository: MarketRepository,
+        currency: Currency = .usd,
+        debounceInterval: DispatchQueue.SchedulerTimeType.Stride = .milliseconds(300),
+        scheduler: DispatchQueue = .main
+    ) {
         self.loadMarket = loadMarket
-        self.currency = currency
+        self.observeQuotes = observeQuotes
+        self.repository = repository
+        self.debounceInterval = debounceInterval
+        self.scheduler = scheduler
+        self.currencySubject.value = currency
     }
 
     // MARK: - Intents
 
     func load() async {
-        state = .loading
+        // Only blank the screen when there is nothing to blank. A pull-to-refresh over a
+        // live list keeps the list — `.refreshable` already shows its own spinner, and
+        // replacing real prices with a skeleton for half a second is a downgrade.
+        if !hasLoaded { state = .loading }
+
         do {
             let seed = try await loadMarket.execute()
-            coins = seed.coins
-            quotes = seed.quotes
             hasLoaded = true
-            rebuild()
+            coinsSubject.send(seed.coins)
+            bindIfNeeded()
+            repository.startLiveUpdates()
         } catch is CancellationError {
             // The screen went away mid-load. Leaving the state untouched avoids flashing
             // an error for something the user did on purpose.
             return
         } catch {
-            hasLoaded = false
-            coins = []
-            quotes = [:]
+            // A *first* load that fails has nothing to show, so the error takes the screen.
+            // A failed refresh does not: the list is still live and still correct, and
+            // blanking it would be a worse answer than saying nothing.
+            guard !hasLoaded else { return }
             state = .error(error as? AppError ?? .unknown(String(describing: error)))
         }
     }
 
-    // MARK: - Derivation
-
-    private func rebuild() {
-        // Search and sort must not overwrite a loading or failed state — there is nothing
-        // to derive from yet.
-        guard hasLoaded else { return }
-
-        let rows = Self.buildRows(
-            coins: coins,
-            quotes: quotes,
-            query: storedSearchText,
-            sort: storedSortOption
-        )
-        state = rows.isEmpty ? .empty : .loaded(rows)
+    func setCurrency(_ currency: Currency) {
+        currencySubject.send(currency)
     }
+
+    func clearSearch() {
+        searchSubject.send("")
+    }
+
+    // MARK: - The pipeline
+
+    /// Subscribes once, after the first successful load.
+    ///
+    /// Before the seed arrives there is nothing to derive — binding earlier would publish
+    /// an empty list and replace the loading skeleton with "no matches".
+    private func bindIfNeeded() {
+        guard cancellables.isEmpty else { return }
+
+        // Two streams that always travel together: the coins never change after load, the
+        // quotes change on every tick. Pairing them first keeps the outer operator at
+        // exactly four inputs.
+        let market = Publishers.CombineLatest(
+            coinsSubject,
+            observeQuotes.execute()
+        )
+
+        // `debounce` waits for a pause in typing, so "b", "bi", "bit", "bitc" cost one
+        // derivation instead of four. `removeDuplicates` then drops the no-op edits that
+        // survive it — deleting and retyping the same letter, for instance.
+        let query = searchSubject
+            .debounce(for: debounceInterval, scheduler: scheduler)
+            .removeDuplicates()
+
+        Publishers.CombineLatest4(
+            market,
+            query,
+            sortSubject.removeDuplicates(),
+            currencySubject.removeDuplicates()
+        )
+        .map { market, query, sort, currency -> MarketState in
+            let (coins, snapshot) = market
+            let rows = Self.buildRows(
+                coins: coins,
+                quotes: snapshot.quotes,
+                directions: snapshot.directions,
+                query: query,
+                sort: sort
+            )
+            return rows.isEmpty ? .empty : .loaded(Self.render(rows, currency: currency))
+        }
+        // Not optional. The closure below touches main-actor state, and the compiler
+        // cannot prove which thread a publisher delivers on — `receive(on:)` is what
+        // makes the assumption true rather than merely unchecked.
+        .receive(on: scheduler)
+        .sink { [weak self] state in
+            self?.state = state
+        }
+        .store(in: &cancellables)
+    }
+
+    // MARK: - Derivation (pure)
 
     /// Joins coins to their quotes, filters by the query, and orders the result.
     ///
     /// Static, pure and `nonisolated`: no `self`, no clock, no I/O, and no main-actor
-    /// requirement. That makes it directly testable, and it is what lets Phase 3 call the
-    /// identical function from inside a Combine `map` running off the main actor.
+    /// requirement. That is what lets the Combine `map` above call it, and what lets tests
+    /// call it with no view model at all.
     nonisolated static func buildRows(
         coins: [Coin],
         quotes: [String: Quote],
+        directions: [String: PriceDirection] = [:],
         query: String,
         sort: SortOption
     ) -> [MarketCoin] {
@@ -113,10 +199,24 @@ final class MarketViewModel {
             // A coin without a quote cannot be priced, so it is not a market row.
             guard let quote = quotes[coin.id] else { return nil }
             guard matches(coin, query: trimmed) else { return nil }
-            return MarketCoin(coin: coin, quote: quote)
+            return MarketCoin(
+                coin: coin,
+                quote: quote,
+                direction: directions[coin.id] ?? .flat
+            )
         }
 
         return sorted(rows, by: sort)
+    }
+
+    /// Formats domain rows for display. Separate from `buildRows` so currency and locale
+    /// stay out of the sorting and filtering logic entirely.
+    nonisolated static func render(
+        _ rows: [MarketCoin],
+        currency: Currency,
+        locale: Locale = .autoupdatingCurrent
+    ) -> [CoinRowModel] {
+        rows.map { CoinRowModel($0, currency: currency, locale: locale) }
     }
 
     /// Case- and diacritic-insensitive containment against name and ticker, so "btc",
@@ -129,8 +229,9 @@ final class MarketViewModel {
 
     /// Orders rows for a sort option.
     ///
-    /// Every comparison falls back to rank, because `sorted(by:)` is not a stable sort —
-    /// without a tiebreak, two coins sharing a price could swap places between renders.
+    /// Every comparison falls back to rank, because `sorted(by:)` is not a stable sort.
+    /// That mattered when prices were static; now that they move, an unstable order would
+    /// make rows swap places on every tick for no reason.
     nonisolated static func sorted(_ rows: [MarketCoin], by option: SortOption) -> [MarketCoin] {
         switch option {
         case .rank:
