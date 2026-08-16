@@ -13,7 +13,7 @@ duplication until something changes; then it is the reason only one file moves.
 ```text
    JSON payload            SwiftData store           the problem            the pixels
         │                        │                        │                      │
-     CoinDTO              WatchItem, Holding      Coin, Quote, Watchlist    CoinRowModel
+     CoinDTO           WatchItem, HoldingRecord   Coin, Quote, Watchlist    CoinRowModel
         │                        │                        │                      │
         └──── CoinMapper ────────┴──── repositories ──────┴──── render() ────────┘
 ```
@@ -21,9 +21,9 @@ duplication until something changes; then it is the reason only one file moves.
 | Layer | Types | Mirrors | Lives as long as |
 |---|---|---|---|
 | Wire | `CoinDTO`, `MarketSeedDTO` | The payload, exactly | The decode call |
-| Storage | `WatchItem` | The store's schema | Its `ModelContext` |
-| Domain | `Coin`, `Quote`, `QuoteSnapshot`, `MarketCoin`, `Watchlist`, `TickHistory`, `Currency`, `SortOption`, `TickInterval`, `PriceDirection` | The problem | The app |
-| Display | `CoinRowModel`, `CoinDetail` | The screen | One render |
+| Storage | `WatchItem`, `HoldingRecord` | The store's schema | Its `ModelContext` |
+| Domain | `Coin`, `Quote`, `QuoteSnapshot`, `MarketCoin`, `Watchlist`, `TickHistory`, `Holding`, `PortfolioPosition`, `PortfolioValuation`, `Currency`, `SortOption`, `TickInterval`, `PriceDirection` | The problem | The app |
+| Display | `CoinRowModel`, `CoinDetail`, `AllocationSlice` | The screen | One render |
 
 The clearest single example is `CoinDTO.iconName`: the payload advertises artwork the app
 does not ship, because glyphs are generated from the coin identifier. The DTO keeps the
@@ -129,9 +129,22 @@ exists only for chart plotting, percentages and the ticker's random walk.
     var addedAt: Date
     var sortIndex: Int
 }
+
+@Model final class HoldingRecord {
+    @Attribute(.unique) var id: UUID
+    var coinID: String
+    var amount: Decimal
+    var buyPrice: Decimal
+    var addedAt: Date
+}
 ```
 
-Phase 5 adds `Holding`. The schema is declared once, in `PersistenceController`.
+The schema is declared once, in `PersistenceController`, and both models share one
+container.
+
+`HoldingRecord` stores `Decimal`, not `Double` — this is the number a user typed and expects
+to see again exactly. It is named `HoldingRecord` because the domain owns the name
+`Holding`; same split as `WatchItem` and `Watchlist`.
 
 `WatchItem` is deliberately thin. It stores an identifier and two pieces of bookkeeping —
 never a name or a price. Duplicating market data into the store would mean a watchlist that
@@ -260,5 +273,5 @@ row never contradicts the badge beside it.
 | 2 | `CoinDTO`, `Coin`, `Quote`, `MarketCoin`, `MarketSeed`, `Currency`, `SortOption` |
 | 3 | `QuoteSnapshot`, `TickInterval` |
 | 4 | `WatchItem` (`@Model`), `Watchlist`, `TickHistory`, `PricePoint`, `CoinDetail` |
-| 5 | `Holding` (`@Model`), `PortfolioPosition`, `PortfolioValuation` |
+| 5 | `HoldingRecord` (`@Model`), `Holding`, `PortfolioPosition`, `PortfolioValuation`, `AllocationSlice`, `SheetRoute` |
 | 6 | Settings-backed preferences |

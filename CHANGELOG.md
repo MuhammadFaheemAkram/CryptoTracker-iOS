@@ -9,7 +9,51 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-Phases 5–6 — see [`docs/ROADMAP.md`](docs/ROADMAP.md).
+Phase 6 — see [`docs/ROADMAP.md`](docs/ROADMAP.md).
+
+---
+
+## [0.5.0] — 2026-08-17 — Phase 5: Portfolio with Live Valuation
+
+### Added
+
+**Persistence**
+- `HoldingRecord` `@Model` with `Decimal` amount and buy price, a stable `UUID` and a
+  timestamp; the schema now carries both models in one container
+- `SwiftDataPortfolioRepository` — container held alongside context, `@Model` objects never
+  leaving the file, republishing on every mutation
+
+**Domain**
+- `Holding` (what the user entered), `PortfolioPosition` (valued at the current price),
+  `PortfolioValuation` (positions plus totals computed in `init`), `AllocationSlice`
+- `ObserveHoldingsUseCase`, `AddHoldingUseCase`, `UpdateHoldingUseCase`,
+  `RemoveHoldingUseCase`, each validating at the boundary
+
+**Portfolio screen**
+- `CombineLatest4(coins, quotes, holdings, currency)` producing a valuation on every tick
+  and every edit
+- Hero header with total value, profit and loss, and a value-weighted 24h change
+- Allocation donut (Swift Charts `SectorMark`) coloured from `CoinGlyphPalette`, with a
+  legend; wedges aggregate per coin while rows stay per holding
+- Position rows with live value, P/L and share of portfolio; swipe to delete, tap to edit
+
+**Add / edit sheet**
+- `SheetRoute` and `Router.presentedSheet`, presented from `RootView` so "Add to portfolio"
+  works from Coin Detail on any tab
+- `DecimalInput` — locale-aware, strict parsing of numbers a person typed
+- Live validation, a live current price, "use current price", and a live "worth now" preview
+
+**Tests**
+- 67 new (223 total, 32 suites): valuation arithmetic including zero cost bases and a coin
+  reported down 100 %, SwiftData CRUD with exact `Decimal` round-trips, decimal input across
+  locales, and the pipeline revaluing on both ticks and edits
+
+**Documentation**
+- `docs/PHASE_5_SUMMARY.md`, including the four ways portfolio arithmetic goes wrong
+
+### Changed
+
+- `AppError` gained a `validation(String)` case, whose message is written for the user
 
 ---
 

@@ -82,17 +82,22 @@ with `scan`.
 
 ---
 
-## ⬜ Phase 5 — Portfolio with live valuation
+## ✅ Phase 5 — Portfolio with live valuation
 
 `feat(portfolio): implement portfolio with live valuation`
 
-- SwiftData `Holding`, `PortfolioRepository`, add/edit/remove sheets
-- `CombineLatest(quotes, holdings)` producing a `PortfolioValuation` on every tick
-- Live total value, per-position P/L, and an allocation donut chart
-- Tests: valuation maths — value, cost basis, profit, profit percentage
+- SwiftData `HoldingRecord`, `PortfolioRepository`, add/edit/remove sheet
+- `CombineLatest4(coins, quotes, holdings, currency)` producing a `PortfolioValuation`
+- Live total value, weighted 24h change, per-position P/L, allocation donut (`SectorMark`)
+- `SheetRoute` + `Router.presentedSheet`; "Add to portfolio" from Coin Detail
+- `DecimalInput` — locale-aware, strict parsing of numbers a person typed
+- 67 new tests: valuation maths including zero cost basis and impossible 24h figures,
+  SwiftData CRUD, input parsing across locales, and the pipeline end to end
 
-New concepts: combining a stream with a store, sheet routing, `Decimal` arithmetic under
-continuous updates.
+New concepts: joining a stream to a store, `Decimal` arithmetic under continuous updates,
+sheet routing as data, `SectorMark`, validation at the form and at the boundary.
+
+→ [PHASE_5_SUMMARY.md](PHASE_5_SUMMARY.md)
 
 ---
 

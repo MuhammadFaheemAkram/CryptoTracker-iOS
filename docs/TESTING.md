@@ -39,8 +39,15 @@ xcodebuild test -scheme CryptoTracker -destination 'platform=iOS Simulator,name=
 | `Tick history` | Accumulation, bounded capacity, duplicate timestamps ignored, plottability |
 | `Weekly chart points` | The seeded series maps onto evenly spaced, increasing timestamps |
 | `Coin detail view model` | Loading and not-found, the buffer growing tick by tick and staying bounded, direction, range switching, and starring round-tripping through the store |
+| `Portfolio valuation` | Value, cost, profit and percentage; zero cost basis; fractional precision; value-ordered positions; weighted 24h change; a coin down 100 %; allocation slices aggregating per coin and collapsing a tail |
+| `Portfolio derivation` | Holdings joined to coins and live prices; unknown coins and missing quotes skipped, not zeroed; duplicates stay two rows but one wedge |
+| `SwiftData portfolio` | CRUD, exact `Decimal` round-trip, unknown-id updates ignored, persistence across a reopen, and both models sharing one container |
+| `Portfolio use cases` | Non-positive amounts and negative prices rejected at the boundary; zero price accepted |
+| `Decimal input` | Locale separators, grouping, malformed input rejected rather than truncated, round-tripping |
+| `Holding editor` | Pre-filling, live validation, empty buy price as an airdrop, live price and preview, failed saves |
+| `Portfolio view model` | Ticks and edits both revaluing, ordering, allocation, and the header agreeing with its rows |
 
-**156 tests, 25 suites.** Each later phase adds its own — see [ROADMAP.md](ROADMAP.md).
+**223 tests, 32 suites.** Each later phase adds its own — see [ROADMAP.md](ROADMAP.md).
 
 ### Two bugs these suites caught before the app ran
 

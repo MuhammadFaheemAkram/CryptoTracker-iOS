@@ -25,6 +25,12 @@ final class Router {
     var portfolioPath: [Route] = []
     var settingsPath: [Route] = []
 
+    /// The presented modal, if any.
+    ///
+    /// One optional rather than a boolean per sheet: two sheets cannot be presented at
+    /// once, and modelling it this way means the app cannot try.
+    var presentedSheet: SheetRoute?
+
     init(selectedTab: AppTab = .market) {
         self.selectedTab = selectedTab
     }
@@ -101,5 +107,15 @@ final class Router {
     /// Convenience for the most common destination in the app.
     func showCoin(id: String, in tab: AppTab? = nil) {
         push(.coinDetail(id: id), in: tab)
+    }
+
+    // MARK: - Sheets
+
+    func present(_ sheet: SheetRoute) {
+        presentedSheet = sheet
+    }
+
+    func dismissSheet() {
+        presentedSheet = nil
     }
 }

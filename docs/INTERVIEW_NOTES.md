@@ -3,7 +3,7 @@
 Questions this codebase invites, with answers grounded in the actual code. Grows one
 section per phase; finalised at the end of the project.
 
-**Current coverage: Phases 1–4.**
+**Current coverage: Phases 1–5.**
 
 ---
 
@@ -376,7 +376,59 @@ points wide. Sixty is more than the chart can distinguish and costs nothing to c
 
 ---
 
+## Portfolio
+
+**Walk me through the valuation pipeline.**
+`CombineLatest4` over the coin catalogue, the live quote stream, the stored holdings and the
+selected currency. Any of them changing recomputes the whole valuation through one pure
+function. A tick revalues; an edit revalues; neither input knows the other exists.
+
+**Why recompute everything instead of patching the changed position?**
+Patching means the total and the rows are updated in two places, and eventually they
+disagree. `PortfolioValuation` computes its totals in `init` from its positions, so a
+valuation whose header contradicts its rows cannot be constructed — the classic portfolio
+bug becomes unrepresentable rather than merely untested.
+
+**How do you compute a portfolio's 24h change?**
+Not by averaging the coins' percentages, which weights a $10 position like a $10,000 one.
+Reconstruct the value 24 hours ago from each position's own change and compare totals.
+There is a test with a $9,900 position up 10 % and a $100 position down 50 %: the naive
+average says −20 %, the right answer is about +9 %.
+
+**What happens with a zero cost basis?**
+`profitPct` returns zero rather than infinity. The money figure still shows the full profit,
+which is the honest number; "∞ %" is not readable and would poison every total it touched.
+Same defence where a coin reported down 100 % would make the 24h divisor zero.
+
+**Why `Decimal`, concretely?**
+`0.1 + 0.2 != 0.3` in binary floating point, and a portfolio sums many such numbers until
+the total is visibly wrong. "The app says $1,204.99 instead of $1,205.00" is the kind of bug
+that ends trust in a finance app. There is a test multiplying 0.1 by 0.2 and expecting
+exactly 0.02.
+
+**You parse decimals two different ways. Why?**
+Wire data has a fixed format, so the mapper pins `en_US_POSIX`. User input is the opposite —
+a German user types `1,5` and means one and a half. Both validate the shape first, because
+`Decimal(string:)` accepts a valid prefix and would turn `"1.2.3"` into `1.2`.
+
+**Why validate in the view model and the use case?**
+The view model validates for the user: Save disabled, reason shown as you type. The use case
+validates for the system: it is the boundary, and a future import must not be able to write
+a negative amount because it skipped the form.
+
+**Why are sheets a separate enum from routes?**
+A sheet has no stack, no back button and no per-tab history. One enum for both would force
+every push-destination switch to handle cases that can never reach it. A single optional on
+the router also means two sheets cannot be presented at once.
+
+**Two purchases of the same coin: one row or two?**
+Two rows — two facts, two cost bases. One donut wedge, because a chart with two Bitcoin
+slices reads as a rendering bug. Rows and chart answer different questions, so they
+aggregate differently.
+
+---
+
 ## Coming in later phases
 
-Combining a stream with a store for live valuation, `SectorMark` for the allocation donut,
-and driving a live pipeline from user preferences.
+Driving the live pipelines from user preferences: currency and tick interval move behind a
+settings store, and the pipelines that already treat them as inputs should need no changes.

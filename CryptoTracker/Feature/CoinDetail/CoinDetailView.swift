@@ -15,6 +15,7 @@ import SwiftUI
 /// (price, compact market cap, coin supply, percentages) applied once each to one coin;
 /// pushing all of that into a display model would be ceremony without a payoff.
 struct CoinDetailView: View {
+    @Environment(Router.self) private var router
     @State private var model: CoinDetailViewModel
 
     init(model: CoinDetailViewModel) {
@@ -61,6 +62,7 @@ struct CoinDetailView: View {
             ScrollView {
                 VStack(spacing: Theme.Spacing.xl) {
                     header(detail)
+                    addToPortfolioButton(detail)
                     chart(detail)
                     stats(detail)
                 }
@@ -101,6 +103,15 @@ struct CoinDetailView: View {
             .frame(maxWidth: .infinity)
         }
         .padding(.top, Theme.Spacing.sm)
+    }
+
+    // MARK: - Actions
+
+    private func addToPortfolioButton(_ detail: CoinDetail) -> some View {
+        Button("Add to portfolio") {
+            router.present(.addHolding(coinID: detail.coin.id))
+        }
+        .buttonStyle(.ct(.primary, fillsWidth: true))
     }
 
     // MARK: - Chart

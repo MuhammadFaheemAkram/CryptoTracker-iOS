@@ -4,7 +4,7 @@ Every iOS and Swift concept CryptoTracker demonstrates, with the reason it is he
 than just the fact that it is. This document grows one section per phase and is finalised
 at the end of the project.
 
-**Current coverage: Phases 1–4.**
+**Current coverage: Phases 1–5.**
 
 ---
 
@@ -510,7 +510,79 @@ chart would draw prices that never happened.
 
 ---
 
+## Money arithmetic that survives contact with users
+
+Four mistakes a portfolio can make, all of them cheap to avoid and expensive to ship:
+
+**Dividing by a zero cost basis.** An airdrop cost nothing, so profit as a percentage of
+cost is infinite. Return `0` instead — "∞ %" is unreadable, and letting it into a total
+poisons every figure downstream.
+
+**Averaging percentages instead of weighting them.** A $9,900 position up 10 % and a $100
+position down 50 % is not down 20 %. Reconstruct the earlier value and compare totals:
+
+```text
+valueThen = Σ amount × price ÷ (1 + change/100)
+change    = (valueNow ÷ valueThen − 1) × 100
+```
+
+**Forgetting the divisor can be zero.** A coin reported down 100 % makes `1 + change/100`
+zero. Treat that position as unchanged rather than letting one bad input produce an infinite
+total.
+
+**Computing a total separately from its parts.** `PortfolioValuation` derives its totals in
+`init` from the positions it was handed, so a valuation whose header disagrees with its rows
+cannot be constructed. The classic portfolio bug becomes unrepresentable rather than merely
+untested.
+
+And underneath all of it: money is `Decimal`. `0.1 + 0.2 != 0.3` in binary floating point,
+and the error accumulates across a sum.
+
+---
+
+## Parsing user input vs parsing a payload
+
+Two problems that look identical and are not:
+
+| | Wire (`CoinMapper`) | User input (`DecimalInput`) |
+|---|---|---|
+| Locale | Pinned to `en_US_POSIX` | The user's current locale |
+| Why | The format is fixed; a comma-separator device must not read `"67240.50"` as six million | `1,5` means one and a half in Germany |
+| Strictness | Reject anything malformed | Reject anything malformed |
+
+The shared half matters: `Decimal(string:)` returns any valid **prefix** rather than `nil`,
+so `"1.2.3"` silently becomes `1.2`. Both parsers validate the shape before parsing —
+optional sign, digits, at most one separator.
+
+---
+
+## Validating in two places on purpose
+
+The view model validates so Save can be disabled and the reason shown as you type. The use
+case validates because it is the boundary — a future CSV import or deep link must not be
+able to write a negative amount just because it skipped the form. Two different questions,
+so not duplication.
+
+---
+
+## Swift Charts `SectorMark`
+
+```swift
+SectorMark(angle: .value("Value", slice.value.doubleValue),
+           innerRadius: .ratio(0.66), angularInset: 1.5)
+    .foregroundStyle(by: .value("Coin", slice.label))
+```
+
+`chartForegroundStyleScale` maps each label to the colour that coin's glyph already uses, so
+a wedge can be matched to a row without consulting the legend twice. `chartBackground` puts
+the total in the hole — the reason to draw a donut rather than a pie.
+
+Aggregation is a data question, not a chart one: rows stay one-per-holding because two
+purchases are two facts, while `allocationSlices()` groups by coin because a donut with two
+Bitcoin wedges reads as a bug.
+
+---
+
 ## Coming in later phases
-- `CombineLatest(quotes, holdings)` for live valuation (Phase 5)
-- Swift Charts `SectorMark` for the allocation donut (Phase 5)
 - `@AppStorage` behind a settings store (Phase 6)
+- Currency and tick interval driving the live pipelines (Phase 6)

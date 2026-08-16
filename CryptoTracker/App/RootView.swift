@@ -17,6 +17,25 @@ struct RootView: View {
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
+        tabs
+            .sheet(item: sheetBinding) { sheet in
+                // Presented from the root rather than from Portfolio, so "Add to portfolio"
+                // works from Coin Detail on any tab without each screen owning a copy.
+                HoldingEditorView(
+                    model: environment.makeHoldingEditorViewModel(for: sheet),
+                    onFinish: { router.dismissSheet() }
+                )
+            }
+    }
+
+    private var sheetBinding: Binding<SheetRoute?> {
+        Binding(
+            get: { router.presentedSheet },
+            set: { router.presentedSheet = $0 }
+        )
+    }
+
+    private var tabs: some View {
         TabView(selection: tabSelection) {
             ForEach(AppTab.allCases) { tab in
                 NavigationStack(path: router.path(for: tab)) {
@@ -62,7 +81,7 @@ struct RootView: View {
         switch tab {
         case .market: MarketView(model: environment.makeMarketViewModel())
         case .watchlist: WatchlistView(model: environment.makeWatchlistViewModel())
-        case .portfolio: PortfolioView()
+        case .portfolio: PortfolioView(model: environment.makePortfolioViewModel())
         case .settings: SettingsView()
         }
     }

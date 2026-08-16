@@ -35,6 +35,7 @@ final class AppEnvironment {
     // Repositories
     let marketRepository: MarketRepository
     let watchlistRepository: WatchlistRepository
+    let portfolioRepository: PortfolioRepository
 
     // Use cases
     let loadMarket: LoadMarketUseCase
@@ -44,6 +45,10 @@ final class AppEnvironment {
     let toggleWatch: ToggleWatchUseCase
     let removeFromWatchlist: RemoveFromWatchlistUseCase
     let reorderWatchlist: ReorderWatchlistUseCase
+    let observeHoldings: ObserveHoldingsUseCase
+    let addHolding: AddHoldingUseCase
+    let updateHolding: UpdateHoldingUseCase
+    let removeHolding: RemoveHoldingUseCase
 
     init(
         marketService: MarketService = FakeMarketService(),
@@ -62,6 +67,9 @@ final class AppEnvironment {
         let watchlistRepository = SwiftDataWatchlistRepository(container: modelContainer)
         self.watchlistRepository = watchlistRepository
 
+        let portfolioRepository = SwiftDataPortfolioRepository(container: modelContainer)
+        self.portfolioRepository = portfolioRepository
+
         self.loadMarket = LoadMarketUseCase(repository: marketRepository)
         self.observeCoins = ObserveCoinsUseCase(repository: marketRepository)
         self.observeQuotes = ObserveQuotesUseCase(repository: marketRepository)
@@ -69,6 +77,10 @@ final class AppEnvironment {
         self.toggleWatch = ToggleWatchUseCase(repository: watchlistRepository)
         self.removeFromWatchlist = RemoveFromWatchlistUseCase(repository: watchlistRepository)
         self.reorderWatchlist = ReorderWatchlistUseCase(repository: watchlistRepository)
+        self.observeHoldings = ObserveHoldingsUseCase(repository: portfolioRepository)
+        self.addHolding = AddHoldingUseCase(repository: portfolioRepository)
+        self.updateHolding = UpdateHoldingUseCase(repository: portfolioRepository)
+        self.removeHolding = RemoveHoldingUseCase(repository: portfolioRepository)
     }
 
     // MARK: - View models
@@ -103,6 +115,36 @@ final class AppEnvironment {
             observeQuotes: observeQuotes,
             observeWatchlist: observeWatchlist,
             toggleWatch: toggleWatch
+        )
+    }
+
+    func makePortfolioViewModel() -> PortfolioViewModel {
+        PortfolioViewModel(
+            observeCoins: observeCoins,
+            observeQuotes: observeQuotes,
+            observeHoldings: observeHoldings,
+            removeHolding: removeHolding
+        )
+    }
+
+    /// Builds the editor for whichever sheet was requested, resolving an edit's id to the
+    /// holding it names. An id that no longer exists falls back to "add", which is the
+    /// sensible outcome for an edit whose subject was deleted underneath it.
+    func makeHoldingEditorViewModel(for sheet: SheetRoute) -> HoldingEditorViewModel {
+        let mode: HoldingEditorViewModel.Mode
+        switch sheet {
+        case .addHolding(let coinID):
+            mode = .add(coinID: coinID)
+        case .editHolding(let id):
+            mode = observeHoldings.holding(id: id).map { .edit($0) } ?? .add(coinID: nil)
+        }
+
+        return HoldingEditorViewModel(
+            mode: mode,
+            observeCoins: observeCoins,
+            observeQuotes: observeQuotes,
+            addHolding: addHolding,
+            updateHolding: updateHolding
         )
     }
 

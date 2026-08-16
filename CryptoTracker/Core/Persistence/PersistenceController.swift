@@ -14,9 +14,9 @@ import SwiftData
 /// change here rather than a hunt through the app for every container that needs updating.
 enum PersistenceController {
 
-    /// Every `@Model` the app stores. Phase 5 adds `Holding.self`.
+    /// Every `@Model` the app stores.
     static var schema: Schema {
-        Schema([WatchItem.self])
+        Schema([WatchItem.self, HoldingRecord.self])
     }
 
     /// - Parameter inMemory: `true` gives a store that never touches disk. Every SwiftData

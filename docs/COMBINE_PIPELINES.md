@@ -20,6 +20,7 @@ that is `async`. A market that will not sit still is a stream — that is Combin
 6. [Combine ↔ Observation](#6-combine--observation) — the bridge
 7. [Isolation and Swift 6](#7-isolation-and-swift-6) — why this is all `@MainActor`
 8. [Testing streams](#8-testing-streams)
+9. [The portfolio valuation](#9-the-portfolio-valuation) — a stream joined to a store
 
 ---
 
@@ -124,7 +125,7 @@ subscription's worth of work no matter how many screens are open.
 
 `Feature/Market/MarketViewModel.swift`
 
-The rows on screen are a derivation of **five** inputs. Nothing appends to or filters a
+The rows on screen are a derivation of **six** inputs. Nothing appends to or filters a
 stored array; when any input changes, the list is recomputed from scratch.
 
 ```text
@@ -376,6 +377,7 @@ test. Marking them nonisolated says they depend on nothing but their arguments.
 | Whole-pipeline behaviour | `StubMarketRepository.emit(_:)` stands in for a tick | `MarketViewModelTests` |
 | The chart buffer | Call `TickHistory.appending(_:)` directly — no stream needed | `TickHistoryTests` |
 | A store feeding a pipeline | A real in-memory SwiftData container, one per test | `WatchlistViewModelTests` |
+| Valuation arithmetic | Call the pure `value(coins:snapshot:holdings:)` directly | `PortfolioValuationTests` |
 
 Two rules the suite follows:
 
@@ -392,18 +394,58 @@ into a hung suite with no output, which costs far more to diagnose than a failed
 
 ---
 
-## Coming in Phase 5
+## 9. The portfolio valuation
 
-The portfolio valuation is the same shape as the market derivation, over different inputs:
+`Feature/Portfolio/PortfolioViewModel.swift`
+
+The pipeline the rest of the app was building toward: a stream that never stops joined to
+state the user owns.
 
 ```text
-ticker.quotes ────────────┐
-                          ├── CombineLatest ── map ── receive(on:) ── sink
-holdings (SwiftData) ─────┘         │
-                                    ▼
-                          PortfolioValuation
-                       total · P/L · per-position
+coins ────────────────────┐
+                          │
+ticker.quotes ─ scan ─────┤
+                          ├── CombineLatest4 ── map ── receive(on:) ── sink
+holdings (SwiftData) ─────┤          │                                  │
+                          │   PortfolioViewModel.value(…)               ▼
+currency ─────────────────┘          │                          PortfolioValuation
+                                     ▼                         totals computed in init
+                            positions, sorted by value
 ```
 
-Every price tick revalues the whole portfolio, and every edit to a holding does the same —
-without either input knowing the other exists.
+```swift
+Publishers.CombineLatest4(
+    observeCoins.execute(),
+    observeQuotes.execute(),
+    observeHoldings.execute(),
+    currencySubject.removeDuplicates()
+)
+.map { coins, snapshot, holdings, _ in
+    let valuation = Self.value(coins: coins, snapshot: snapshot, holdings: holdings)
+    return valuation.isEmpty ? .empty : .loaded(valuation)
+}
+```
+
+**Four sources, four cadences, one treatment.** The catalogue loads once, prices arrive on a
+timer, holdings change when the user edits one, and currency changes when they pick another.
+The pipeline cannot tell them apart, which is exactly why adding holdings in Phase 5 needed
+no new machinery — the watchlist had already proved a store is just another publisher.
+
+**Recompute, do not patch.** Every tick rebuilds every position. Patching only the changed
+one means the total and the rows are updated in two places, and eventually they disagree —
+the classic portfolio bug. `PortfolioValuation` computes its totals in `init` from the
+positions it was handed, so a valuation whose header contradicts its rows cannot be
+constructed.
+
+**The maths is a pure function.** `PortfolioViewModel.value(coins:snapshot:holdings:)` is
+`nonisolated static`, so `PortfolioValuationTests` exercises the arithmetic — zero cost
+bases, weighted 24h change, a coin reported down 100 % — with no store, no stream and no
+clock anywhere in sight.
+
+---
+
+## Coming in Phase 6
+
+Currency and tick interval move from view-model subjects to a `SettingsStore`. Both are
+already inputs to these pipelines, so the change is a different publisher feeding the same
+operators — which is the test of whether the seams were drawn in the right places.

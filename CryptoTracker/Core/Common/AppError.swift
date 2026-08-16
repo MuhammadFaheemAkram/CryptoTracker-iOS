@@ -23,6 +23,8 @@ enum AppError: LocalizedError, Equatable, Sendable {
     case notFound
     /// The local store failed to read or write.
     case persistence(String)
+    /// Something the user entered cannot be accepted. The message is written for them.
+    case validation(String)
     /// Anything unclassified — always paired with a message for the log.
     case unknown(String)
 
@@ -38,6 +40,8 @@ enum AppError: LocalizedError, Equatable, Sendable {
             "Not found"
         case .persistence:
             "Couldn't save your changes"
+        case .validation(let message):
+            message
         case .unknown:
             "Something went wrong"
         }
@@ -53,6 +57,10 @@ enum AppError: LocalizedError, Equatable, Sendable {
             "It may have been removed. Try going back and opening it again."
         case .persistence:
             "Try again — if it keeps happening, restart the app."
+        case .validation:
+            // The headline already says exactly what to change; repeating it in smaller
+            // text would only add noise.
+            nil
         case .unknown:
             "Try again in a moment."
         }
@@ -66,6 +74,7 @@ enum AppError: LocalizedError, Equatable, Sendable {
         case .decoding, .missingResource: "doc.questionmark"
         case .notFound: "magnifyingglass"
         case .persistence: "externaldrive.badge.exclamationmark"
+        case .validation: "exclamationmark.bubble"
         case .unknown: "exclamationmark.triangle"
         }
     }

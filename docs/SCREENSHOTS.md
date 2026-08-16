@@ -4,6 +4,31 @@ Captured on iPhone 17 Pro. Screens are added as their phase lands.
 
 ---
 
+## Phase 5 — Portfolio
+
+Total value, profit and loss and a weighted 24h change in the header; an allocation donut
+whose wedges take their colour from the coin glyphs, so a wedge can be matched to a row
+without reading the legend; and one position row per holding with its live value, P/L and
+share of the portfolio.
+
+| Light | Dark |
+|---|---|
+| ![Portfolio, light appearance](screenshots/portfolio-light.png) | ![Portfolio, dark appearance](screenshots/portfolio-dark.png) |
+
+Every figure on the screen comes out of a single `PortfolioValuation`, recomputed on each
+tick and on each edit. The header cannot disagree with the rows because both are read from
+the same value.
+
+### Add a holding
+
+![Add holding sheet](screenshots/holding-editor-dark.png)
+
+The current price is live while the sheet is open, "use current price" fills the buy-price
+field from it, and "worth now" values what you have typed at the latest tick. Save stays
+disabled — with the reason shown underneath — until there is a coin and a positive amount.
+
+---
+
 ## Phase 4 — Watchlist and coin detail
 
 ### Coin detail
@@ -117,5 +142,4 @@ Preferences arrive in Phase 6; what ships now is the gallery link and an about s
 
 | Phase | Screens |
 |---|---|
-| 5 | Portfolio with live totals and the allocation donut |
 | 6 | Settings with currency, tick interval and appearance |

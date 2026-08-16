@@ -58,11 +58,11 @@ Built in strict phases, one commit each.
 | 2 | Domain models, bundled seed, fake service, static market list | ✅ Done |
 | 3 | **Live prices with Combine** — ticker, `CombineLatest4`, `scan` flashes | ✅ Done |
 | 4 | Watchlist (SwiftData) + coin detail with Swift Charts | ✅ Done |
-| 5 | Portfolio with live valuation + allocation donut | ⬜ Planned |
+| 5 | Portfolio with live valuation + allocation donut | ✅ Done |
 | 6 | Settings, documentation, CI polish | ⬜ Planned |
 
 See [`docs/ROADMAP.md`](docs/ROADMAP.md) for the detail, and
-[`docs/PHASE_4_SUMMARY.md`](docs/PHASE_4_SUMMARY.md) for what landed in the current phase.
+[`docs/PHASE_5_SUMMARY.md`](docs/PHASE_5_SUMMARY.md) for what landed in the current phase.
 
 **The market is live as of Phase 3.** Prices move on a timer, rows flash green and red as
 they change, search is debounced, and sorting and currency re-derive the list reactively —
@@ -154,10 +154,10 @@ CryptoTracker/
 ├── Core/
 │   ├── Common/       AppError, MoneyFormatter, PercentFormatter, extensions
 │   ├── DesignSystem/ Theme + components (CoinRow, Sparkline, CTButton, …)
-│   ├── Navigation/   AppTab, Route, Router
+│   ├── Navigation/   AppTab, Route, SheetRoute, Router
 │   ├── Networking/   MarketService protocol, FakeMarketService, DTOs, JSON seed
 │   ├── Prices/       PriceTicker — the Combine price engine
-│   ├── Persistence/  ModelContainer, @Model types (WatchItem)
+│   ├── Persistence/  ModelContainer, @Model types (WatchItem, HoldingRecord)
 │   └── Storage/      SettingsStore                                                (Phase 6)
 ├── Domain/
 │   ├── Model/        Coin, Quote, MarketCoin, PortfolioPosition, PriceDirection…
@@ -260,10 +260,11 @@ structs, never `@Model` objects, so persistence stays an implementation detail.
 xcodebuild test -scheme CryptoTracker -destination 'platform=iOS Simulator,name=iPhone 17 Pro'
 ```
 
-**156 tests across 25 suites** today: navigation, formatting, seed decoding, mapping,
+**223 tests across 32 suites** today: navigation, formatting, seed decoding, mapping,
 service and repository behaviour, the market derivation, the Combine pipelines — ticker
 emissions, `scan` directions, debounce coalescing, whole-pipeline re-derivation — and
-SwiftData persistence against a fresh in-memory container per test.
+SwiftData persistence against a fresh in-memory container per test, and the
+portfolio valuation arithmetic.
 
 No test waits on a real timer: `PriceTicker` takes an injectable tick publisher, so a
 `PassthroughSubject` plays the clock and the suite runs in under half a second. Every wait
@@ -288,6 +289,7 @@ is bounded, so a stalled stream fails loudly instead of hanging. Details in
 | [DATA_MODEL.md](docs/DATA_MODEL.md) | Every model type, the seed format, and the SwiftData schema |
 | [PHASE_3_SUMMARY.md](docs/PHASE_3_SUMMARY.md) | Live prices, and what the pipeline replaced |
 | [PHASE_4_SUMMARY.md](docs/PHASE_4_SUMMARY.md) | Watchlist persistence and the coin detail chart |
+| [PHASE_5_SUMMARY.md](docs/PHASE_5_SUMMARY.md) | Live portfolio valuation, and the four ways the maths goes wrong |
 
 Learning notes and interview notes are finalised at the end of the project; both grow one
 section per phase.
@@ -296,9 +298,9 @@ section per phase.
 
 ## Screenshots
 
-| Live market | Coin detail | Watchlist |
+| Live market | Coin detail | Portfolio |
 |---|---|---|
-| ![Live market, dark](docs/screenshots/market-live-dark.png) | ![Coin detail](docs/screenshots/detail-live-light.png) | ![Watchlist](docs/screenshots/watchlist-dark.png) |
+| ![Live market, dark](docs/screenshots/market-live-dark.png) | ![Coin detail](docs/screenshots/detail-live-light.png) | ![Portfolio](docs/screenshots/portfolio-dark.png) |
 
 The tinted washes behind the prices are live flashes — green where the last tick raised the
 price, red where it lowered it; in the first frame the digits are caught mid-roll. The chart
