@@ -59,18 +59,26 @@ and clock injection, the Combine ↔ Observation bridge, isolating Combine under
 
 ---
 
-## ⬜ Phase 4 — Watchlist + coin detail + charts
+## ✅ Phase 4 — Watchlist + coin detail + charts
 
 `feat(watchlist): add watchlist and coin detail charts`
 
-- SwiftData `WatchItem`, `WatchlistRepository`, star/unstar
-- Watchlist screen sharing `CoinRow` with Market, live against the same stream
+- SwiftData `WatchItem` and `PersistenceController`; `WatchlistRepository` holding its
+  container alongside its context and republishing after every mutation
+- Star/unstar from Market and Coin Detail, both through the store — no local copies
+- Watchlist screen sharing `CoinRow` with Market: the user's own order, swipe to unwatch,
+  drag to reorder, persisted
 - Coin detail: live header, stat grid, and a Swift Charts price chart fed from a bounded
-  ring buffer of ticks
-- Tests: SwiftData repository against an in-memory container, tick-buffer bounds
+  60-tick buffer, with a seeded 7-day range beside it
+- The coin catalogue moved into `MarketRepository`, loaded once for all three screens
+- 43 new tests: SwiftData against a fresh in-memory container per test, reorder semantics,
+  buffer bounds, and watch state reaching every pipeline
 
-New concepts: SwiftData `@Model`, `ModelContainer`/`ModelContext` lifetime, Swift Charts,
-observing a store as a publisher.
+New concepts: SwiftData `@Model`, `ModelContainer`/`ModelContext` lifetime, `#Predicate`,
+Swift Charts, publishing store changes into a Combine pipeline, accumulating stream history
+with `scan`.
+
+→ [PHASE_4_SUMMARY.md](PHASE_4_SUMMARY.md) · [DATA_MODEL.md](DATA_MODEL.md)
 
 ---
 

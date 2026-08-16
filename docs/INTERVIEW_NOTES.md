@@ -3,7 +3,7 @@
 Questions this codebase invites, with answers grounded in the actual code. Grows one
 section per phase; finalised at the end of the project.
 
-**Current coverage: Phases 1–3.**
+**Current coverage: Phases 1–4.**
 
 ---
 
@@ -307,7 +307,76 @@ toward the seeded price.
 
 ---
 
+## Persistence
+
+**How does stored state reach a screen that's already driven by a stream?**
+It becomes another input. `WatchlistRepository` exposes a publisher, and the market
+pipeline's `CombineLatest3(coins, quotes, watchlist)` treats it exactly like the price
+stream. Tapping a star writes to the store, the store republishes, and every derivation that
+depends on watch state recomputes. Three screens stay in agreement without any of them
+telling the others.
+
+**Why not just toggle the row in place? It's faster.**
+It is faster, and it is two sources of truth. The moment Coin Detail can also star a coin,
+"faster" means "the market list is wrong until something reloads it". The round trip through
+the store costs microseconds at this size, and it makes disagreement unrepresentable.
+
+**SwiftData has no publisher. How did you observe it?**
+The repository republishes through a `CurrentValueSubject` after each mutation it performs.
+That is sound because it is the only writer — no extension, no background sync, no second
+context. I wrote that assumption down in `DATA_MODEL.md`, because an app with more than one
+writer would need real store observation, and that file is where the change would go.
+
+**What's the SwiftData bug that costs a day?**
+A `ModelContext` does not retain its `ModelContainer`. `mainContext` is owned by the
+container, so a type holding only the context leaves the container unreferenced; it
+deallocates, the context dangles, and the next fetch traps with no error message at all. It
+passes in the app — the composition root holds the container — and crashes in tests, where
+the container is often a local. The rule: any type storing a context stores the container
+too.
+
+**How do you test SwiftData?**
+A fresh in-memory container per test, returned alongside the repository so the test holds
+it. There is a case asserting two such stores cannot see each other's data, so the isolation
+is verified rather than assumed.
+
+**Why does `WatchItem` only store an identifier?**
+Everything else about a coin belongs to the market catalogue. Copying the name or price into
+the store gives you a watchlist that goes stale the moment the seed changes — and a
+migration to write when it does.
+
+---
+
+## Charts
+
+**Why Swift Charts on one screen and a hand-drawn `Path` on another?**
+Size. At 46×24 points in a scrolling list, the framework's axes, scales and accessibility
+tree are overhead for eight line segments. At 220 points tall they are exactly what you
+want: real axis labels, an adaptive scale, and a chart VoiceOver can describe.
+
+**Your y-axis domain is manual. Why?**
+Left to itself the chart fits the data exactly, so the line touches the top and bottom edges
+and a nearly-flat series renders as a full-height mess. The domain is padded 12 %, with a
+minimum span for a series that barely moves — the same problem the row sparkline solves with
+its flatness floor.
+
+**Why a second `scan`?**
+Different job, same reason. The first compares consecutive snapshots to derive direction;
+this one accumulates one coin's prices into a bounded buffer. Both exist because the
+interesting value is a function of the stream's history rather than of any single element.
+
+**Why one accumulator instead of two subscriptions off the same publisher?**
+Because `CombineLatest` would then fire twice per tick — once for the new quote, once for
+the new buffer — leaving a frame where the chart is one point behind the header. A single
+`scan` carrying both keeps them in step by construction.
+
+**Why is the chart buffer bounded?**
+An hour of one-second ticks is 3,600 points, re-plotted on every tick, for a chart 350
+points wide. Sixty is more than the chart can distinguish and costs nothing to carry.
+
+---
+
 ## Coming in later phases
 
-SwiftData container lifetime, Swift Charts from an accumulated tick buffer, combining a
-stream with a store for live valuation, and driving a live pipeline from user preferences.
+Combining a stream with a store for live valuation, `SectorMark` for the allocation donut,
+and driving a live pipeline from user preferences.

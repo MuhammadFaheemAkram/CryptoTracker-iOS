@@ -4,7 +4,7 @@ Every iOS and Swift concept CryptoTracker demonstrates, with the reason it is he
 than just the fact that it is. This document grows one section per phase and is finalised
 at the end of the project.
 
-**Current coverage: Phases 1–3.**
+**Current coverage: Phases 1–4.**
 
 ---
 
@@ -425,7 +425,92 @@ walk wandering around a plausible number.
 
 ---
 
+## SwiftData
+
+```swift
+@Model final class WatchItem {
+    @Attribute(.unique) var coinID: String
+    var addedAt: Date
+    var sortIndex: Int
+}
+```
+
+The container is built once at the composition root and injected. Repositories take it and
+hand back **domain values**, never `@Model` objects — nothing above the data layer can then
+hold a reference into a context that has gone away.
+
+**The trap that costs a day.** A `ModelContext` does *not* retain its `ModelContainer`.
+`mainContext` is owned by the container, so a type holding only the context leaves the
+container unreferenced; it deallocates, the context dangles, and the next fetch traps inside
+SwiftData with no error message. It passes in the app — the composition root holds the
+container — and crashes in tests, where the container is often a local.
+
+```swift
+private let container: ModelContainer   // REQUIRED
+private let context: ModelContext
+```
+
+**`#Predicate` over fetch-then-filter.** Compile-time checked, and the store can use its
+index rather than materialising every row:
+
+```swift
+var descriptor = FetchDescriptor<WatchItem>(predicate: #Predicate { $0.coinID == coinID })
+descriptor.fetchLimit = 1
+```
+
+**SwiftData has no publisher.** The repository republishes through a `CurrentValueSubject`
+after each mutation it performs. That is sound only because it is the single writer — an app
+with a widget or a background sync would have to observe the store instead. Worth writing
+the assumption down; it is invisible in the code.
+
+---
+
+## Persisted state as a pipeline input
+
+The interesting part is not that the watchlist is stored — it is how it reaches three
+screens at once:
+
+```text
+tap a star ──▶ repository writes ──▶ subject republishes ──┬─▶ Market rows re-derive
+                                                           ├─▶ Watchlist re-derives
+                                                           └─▶ Coin Detail re-derives
+```
+
+The row does **not** toggle itself. That would be faster, and it would be two sources of
+truth — and the moment Coin Detail can also star a coin, "faster" means "the market list is
+now wrong until something reloads it". The round trip costs microseconds.
+
+The pipeline cannot tell a store from a timer: `CombineLatest3(coins, quotes, watchlist)`
+treats a SwiftData publisher exactly like the ticker.
+
+---
+
+## Swift Charts, and when not to use it
+
+```swift
+Chart(points) { point in
+    AreaMark(x: .value("Time", point.date), yStart: …, yEnd: …)
+    LineMark(x: .value("Time", point.date), y: .value("Price", point.price.doubleValue))
+        .interpolationMethod(.monotone)
+}
+.chartYScale(domain: paddedDomain)
+```
+
+Used for the 220-point-tall detail chart; **not** used for the 46×24pt row sparkline, which
+is a hand-drawn `Path`. At that size the framework's axes, scales and accessibility tree are
+pure overhead in a scrolling list.
+
+**The y-domain is computed by hand.** Left to itself the chart fits the data exactly, so the
+line touches both edges and a nearly-flat series renders as a full-height mess — the same
+problem the sparkline solves with its flatness floor. Twelve percent of padding, and a
+minimum span for a series that barely moves.
+
+**`.monotone` interpolation** avoids the overshoot `.catmullRom` produces, which on a price
+chart would draw prices that never happened.
+
+---
+
 ## Coming in later phases
-- SwiftData: `@Model`, `ModelContainer`, `@Query`, in-memory test containers (Phase 4)
-- Swift Charts: line and donut marks, animated updates (Phase 4–5)
+- `CombineLatest(quotes, holdings)` for live valuation (Phase 5)
+- Swift Charts `SectorMark` for the allocation donut (Phase 5)
 - `@AppStorage` behind a settings store (Phase 6)

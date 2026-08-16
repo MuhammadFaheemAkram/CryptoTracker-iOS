@@ -39,6 +39,18 @@ struct MarketView: View {
             .autocorrectionDisabled()
             .textInputAutocapitalization(.never)
             .screenBackground()
+            .alert(
+                "Couldn't update your watchlist",
+                isPresented: Binding(
+                    get: { model.watchError != nil },
+                    set: { if !$0 { model.dismissWatchError() } }
+                ),
+                presenting: model.watchError
+            ) { _ in
+                Button("OK", role: .cancel) { model.dismissWatchError() }
+            } message: { error in
+                Text(error.recoverySuggestion ?? "Try again in a moment.")
+            }
             .task {
                 // `.task` re-runs when the view returns; only the first pass should load.
                 guard model.state.isLoading else { return }
@@ -79,7 +91,11 @@ struct MarketView: View {
             Section {
                 ForEach(rows) { row in
                     NavigationLink(value: Route.coinDetail(id: row.id)) {
-                        CoinRow(model: row)
+                        // The star is a `Button` inside a `NavigationLink`. `List` gives
+                        // buttons priority over the row's own tap, so tapping the star
+                        // toggles instead of pushing — outside a `List` this would need a
+                        // different arrangement.
+                        CoinRow(model: row) { model.toggleStar(row.id) }
                     }
                     .listRowBackground(Color.clear)
                     .listRowSeparatorTint(Theme.Colors.separator)

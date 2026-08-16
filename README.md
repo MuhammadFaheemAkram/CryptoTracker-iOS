@@ -57,12 +57,12 @@ Built in strict phases, one commit each.
 | 1 | Foundation — project config, design system, navigation, DI, app shell | ✅ Done |
 | 2 | Domain models, bundled seed, fake service, static market list | ✅ Done |
 | 3 | **Live prices with Combine** — ticker, `CombineLatest4`, `scan` flashes | ✅ Done |
-| 4 | Watchlist (SwiftData) + coin detail with Swift Charts | ⬜ Planned |
+| 4 | Watchlist (SwiftData) + coin detail with Swift Charts | ✅ Done |
 | 5 | Portfolio with live valuation + allocation donut | ⬜ Planned |
 | 6 | Settings, documentation, CI polish | ⬜ Planned |
 
 See [`docs/ROADMAP.md`](docs/ROADMAP.md) for the detail, and
-[`docs/PHASE_3_SUMMARY.md`](docs/PHASE_3_SUMMARY.md) for what landed in the current phase.
+[`docs/PHASE_4_SUMMARY.md`](docs/PHASE_4_SUMMARY.md) for what landed in the current phase.
 
 **The market is live as of Phase 3.** Prices move on a timer, rows flash green and red as
 they change, search is debounced, and sorting and currency re-derive the list reactively —
@@ -157,7 +157,7 @@ CryptoTracker/
 │   ├── Navigation/   AppTab, Route, Router
 │   ├── Networking/   MarketService protocol, FakeMarketService, DTOs, JSON seed
 │   ├── Prices/       PriceTicker — the Combine price engine
-│   ├── Persistence/  ModelContainer, @Model types, stores                         (Phase 4)
+│   ├── Persistence/  ModelContainer, @Model types (WatchItem)
 │   └── Storage/      SettingsStore                                                (Phase 6)
 ├── Domain/
 │   ├── Model/        Coin, Quote, MarketCoin, PortfolioPosition, PriceDirection…
@@ -260,10 +260,10 @@ structs, never `@Model` objects, so persistence stays an implementation detail.
 xcodebuild test -scheme CryptoTracker -destination 'platform=iOS Simulator,name=iPhone 17 Pro'
 ```
 
-**113 tests across 18 suites** today: navigation, formatting, seed decoding, mapping,
-service and repository behaviour, the market derivation, and the Combine pipelines —
-ticker emissions, `scan` directions, debounce coalescing and whole-pipeline re-derivation.
-SwiftData repositories follow in Phase 4.
+**156 tests across 25 suites** today: navigation, formatting, seed decoding, mapping,
+service and repository behaviour, the market derivation, the Combine pipelines — ticker
+emissions, `scan` directions, debounce coalescing, whole-pipeline re-derivation — and
+SwiftData persistence against a fresh in-memory container per test.
 
 No test waits on a real timer: `PriceTicker` takes an injectable tick publisher, so a
 `PassthroughSubject` plays the clock and the suite runs in under half a second. Every wait
@@ -285,20 +285,24 @@ is bounded, so a stalled stream fails loudly instead of hanging. Details in
 | [SCREENSHOTS.md](docs/SCREENSHOTS.md) | Screens as they land |
 | [PHASE_1_SUMMARY.md](docs/PHASE_1_SUMMARY.md) | Foundation phase write-up |
 | [PHASE_2_SUMMARY.md](docs/PHASE_2_SUMMARY.md) | Models, seed and the static market list |
+| [DATA_MODEL.md](docs/DATA_MODEL.md) | Every model type, the seed format, and the SwiftData schema |
 | [PHASE_3_SUMMARY.md](docs/PHASE_3_SUMMARY.md) | Live prices, and what the pipeline replaced |
+| [PHASE_4_SUMMARY.md](docs/PHASE_4_SUMMARY.md) | Watchlist persistence and the coin detail chart |
 
-`docs/DATA_MODEL.md` arrives with Phase 4.
+Learning notes and interview notes are finalised at the end of the project; both grow one
+section per phase.
 
 ---
 
 ## Screenshots
 
-| Live market | Live market | Search |
+| Live market | Coin detail | Watchlist |
 |---|---|---|
-| ![Live market, dark](docs/screenshots/market-live-dark.png) | ![Live market, light](docs/screenshots/market-live-light.png) | ![Search](docs/screenshots/market-search-dark.png) |
+| ![Live market, dark](docs/screenshots/market-live-dark.png) | ![Coin detail](docs/screenshots/detail-live-light.png) | ![Watchlist](docs/screenshots/watchlist-dark.png) |
 
 The tinted washes behind the prices are live flashes — green where the last tick raised the
-price, red where it lowered it. In the first frame the digits are caught mid-roll.
+price, red where it lowered it; in the first frame the digits are caught mid-roll. The chart
+in the second is built from ticks accumulated since that screen opened.
 
 More, including both appearances, in [`docs/SCREENSHOTS.md`](docs/SCREENSHOTS.md).
 

@@ -32,8 +32,15 @@ xcodebuild test -scheme CryptoTracker -destination 'platform=iOS Simulator,name=
 | `Quote snapshot (scan)` | First snapshot flat, directions per tick, a new coin flat, sub-cent moves counted |
 | `Observe quotes use case` | The raw stream arrives wrapped in scan-derived directions |
 | `Search debounce` | Rapid input coalesces to one derivation; separate bursts emit separately; a no-op edit is dropped |
+| `SwiftData watchlist` | Toggle round-trips, no duplicates, insertion order, remove is not a toggle, reorder persists across a reopen, the publisher emits on every change, and each test's store is its own |
+| `Watchlist value` | Order and membership together |
+| `Array reordering` | `onMove` semantics, including multi-selection and out-of-range offsets |
+| `Watchlist view model` | Starred coins appear priced from the stream, in the user's order; ticks update them; an unknown coin is dropped; reordering persists |
+| `Tick history` | Accumulation, bounded capacity, duplicate timestamps ignored, plottability |
+| `Weekly chart points` | The seeded series maps onto evenly spaced, increasing timestamps |
+| `Coin detail view model` | Loading and not-found, the buffer growing tick by tick and staying bounded, direction, range switching, and starring round-tripping through the store |
 
-**113 tests, 18 suites.** Each later phase adds its own — see [ROADMAP.md](ROADMAP.md).
+**156 tests, 25 suites.** Each later phase adds its own — see [ROADMAP.md](ROADMAP.md).
 
 ### Two bugs these suites caught before the app ran
 
@@ -95,9 +102,10 @@ tests.
 
 ---
 
-## SwiftData traps (from Phase 4 onward)
+## SwiftData traps
 
-These each cost a full debugging cycle somewhere. They are rules, not suggestions.
+These each cost a full debugging cycle somewhere. They are rules, not suggestions — and
+they are all live in the codebase now, so the examples below are the real ones.
 
 ### A `ModelContext` does not retain its `ModelContainer`
 
@@ -147,6 +155,18 @@ static let isHostingTests: Bool = {
 
 `ModelConfiguration(schema:isStoredInMemoryOnly: true)` per test. No disk, no shared
 state, no ordering dependencies.
+
+```swift
+private func makeRepository() throws -> (SwiftDataWatchlistRepository, ModelContainer) {
+    let container = try PersistenceController.makeContainer(inMemory: true)
+    return (SwiftDataWatchlistRepository(container: container), container)
+}
+```
+
+The container comes back with the repository, and the caller holds it for the length of the
+test — that is the previous rule, applied. `SwiftDataWatchlistRepositoryTests` has a case
+(`storesAreIsolated`) asserting that two repositories built this way cannot see each
+other's data, so the isolation is verified rather than assumed.
 
 ### `localizedStandardCompare` is for sorting, never equality
 

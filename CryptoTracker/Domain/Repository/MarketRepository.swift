@@ -35,6 +35,16 @@ protocol MarketRepository: Sendable {
     /// live stream with those prices so both halves start from the same numbers.
     func loadSeed() async throws -> MarketSeed
 
+    /// The coin catalogue, held here rather than in any one view model.
+    ///
+    /// Market, Watchlist and Coin Detail all need the same metadata. Loading it once and
+    /// publishing it means one fetch per launch and one version of the truth, instead of
+    /// three screens each deciding when to fetch.
+    var coins: AnyPublisher<[Coin], Never> { get }
+
+    /// Direct lookup, for a screen that opens on a single coin.
+    func coin(id: String) -> Coin?
+
     /// The live market: replays the current snapshot on subscribe, then emits on each tick.
     var quotes: AnyPublisher<[String: Quote], Never> { get }
 

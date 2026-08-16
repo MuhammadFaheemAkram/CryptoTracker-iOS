@@ -9,7 +9,48 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-Phases 4–6 — see [`docs/ROADMAP.md`](docs/ROADMAP.md).
+Phases 5–6 — see [`docs/ROADMAP.md`](docs/ROADMAP.md).
+
+---
+
+## [0.4.0] — 2026-08-16 — Phase 4: Watchlist, Coin Detail and Charts
+
+### Added
+
+**Persistence**
+- `WatchItem` `@Model` — coin id, timestamp and sort index, and nothing else
+- `PersistenceController` — one schema, in-memory support for tests, documented fallback
+- `SwiftDataWatchlistRepository` holding its `ModelContainer` alongside its `ModelContext`,
+  and republishing the watchlist through a `CurrentValueSubject` after every mutation
+
+**Watchlist**
+- `Watchlist` domain value carrying both the user's order and O(1) membership
+- `ObserveWatchlistUseCase`, `ToggleWatchUseCase`, `RemoveFromWatchlistUseCase`,
+  `ReorderWatchlistUseCase`
+- Watchlist screen: live rows in the user's order, swipe to unwatch, drag to reorder
+- The star in `CoinRow` wired up in Market and Coin Detail — both write to the store and
+  learn the result from the stream, so the three screens cannot disagree
+
+**Coin detail**
+- `TickHistory` / `PricePoint` — a bounded, value-type buffer threaded through a `scan`
+- `CoinDetailViewModel` with a `CombineLatest4` over catalogue, quotes-plus-history,
+  watch state and currency
+- `PriceChartView` — Swift Charts line and gradient area with a padded y-domain
+- Live / 7D range picker, market stat grid, star toggle
+
+**Other**
+- The coin catalogue moved into `MarketRepository`, loaded once and shared
+- `Array.reordered(fromOffsets:toOffset:)` — `onMove` semantics without importing SwiftUI
+  into the data layer
+
+**Tests**
+- 43 new (156 total, 25 suites): SwiftData against a fresh in-memory container per test,
+  duplicate and ordering rules, reorder persistence, buffer bounds, weekly point mapping,
+  detail states, and watch state reaching the market rows
+
+**Documentation**
+- `docs/DATA_MODEL.md` — every model type, the seed format, the SwiftData schema, and the
+  SwiftData → Core Data mapping
 
 ---
 

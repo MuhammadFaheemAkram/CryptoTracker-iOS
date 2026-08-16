@@ -5,6 +5,7 @@
 //  Created by BitFuse on 16/08/2026.
 //
 
+import SwiftData
 import SwiftUI
 
 /// The composition root.
@@ -18,7 +19,6 @@ import SwiftUI
 /// argument below and nothing else. Each remaining phase adds one layer here:
 ///
 /// ```text
-/// Phase 4  ModelContainer + WatchlistRepository
 /// Phase 5  PortfolioRepository
 /// Phase 6  SettingsStore  (currency + tick interval move here)
 /// ```
@@ -30,27 +30,45 @@ final class AppEnvironment {
     // Data sources
     let marketService: MarketService
     let priceTicker: PriceTicker
+    let modelContainer: ModelContainer
 
     // Repositories
     let marketRepository: MarketRepository
+    let watchlistRepository: WatchlistRepository
 
     // Use cases
     let loadMarket: LoadMarketUseCase
+    let observeCoins: ObserveCoinsUseCase
     let observeQuotes: ObserveQuotesUseCase
+    let observeWatchlist: ObserveWatchlistUseCase
+    let toggleWatch: ToggleWatchUseCase
+    let removeFromWatchlist: RemoveFromWatchlistUseCase
+    let reorderWatchlist: ReorderWatchlistUseCase
 
     init(
         marketService: MarketService = FakeMarketService(),
         priceTicker: PriceTicker = PriceTicker(),
+        modelContainer: ModelContainer = PersistenceController.makeAppContainer(),
         router: Router = Router()
     ) {
         self.router = router
         self.marketService = marketService
         self.priceTicker = priceTicker
+        self.modelContainer = modelContainer
 
         let marketRepository = DefaultMarketRepository(service: marketService, ticker: priceTicker)
         self.marketRepository = marketRepository
+
+        let watchlistRepository = SwiftDataWatchlistRepository(container: modelContainer)
+        self.watchlistRepository = watchlistRepository
+
         self.loadMarket = LoadMarketUseCase(repository: marketRepository)
+        self.observeCoins = ObserveCoinsUseCase(repository: marketRepository)
         self.observeQuotes = ObserveQuotesUseCase(repository: marketRepository)
+        self.observeWatchlist = ObserveWatchlistUseCase(repository: watchlistRepository)
+        self.toggleWatch = ToggleWatchUseCase(repository: watchlistRepository)
+        self.removeFromWatchlist = RemoveFromWatchlistUseCase(repository: watchlistRepository)
+        self.reorderWatchlist = ReorderWatchlistUseCase(repository: watchlistRepository)
     }
 
     // MARK: - View models
@@ -60,8 +78,31 @@ final class AppEnvironment {
     func makeMarketViewModel() -> MarketViewModel {
         MarketViewModel(
             loadMarket: loadMarket,
+            observeCoins: observeCoins,
             observeQuotes: observeQuotes,
+            observeWatchlist: observeWatchlist,
+            toggleWatch: toggleWatch,
             repository: marketRepository
+        )
+    }
+
+    func makeWatchlistViewModel() -> WatchlistViewModel {
+        WatchlistViewModel(
+            observeCoins: observeCoins,
+            observeQuotes: observeQuotes,
+            observeWatchlist: observeWatchlist,
+            removeFromWatchlist: removeFromWatchlist,
+            reorderWatchlist: reorderWatchlist
+        )
+    }
+
+    func makeCoinDetailViewModel(coinID: String) -> CoinDetailViewModel {
+        CoinDetailViewModel(
+            coinID: coinID,
+            observeCoins: observeCoins,
+            observeQuotes: observeQuotes,
+            observeWatchlist: observeWatchlist,
+            toggleWatch: toggleWatch
         )
     }
 
@@ -93,9 +134,14 @@ final class AppEnvironment {
         AppEnvironment()
     }
 
-    /// The graph previews and tests run on: no simulated latency, so a canvas renders
-    /// content instead of a skeleton.
+    /// The graph previews and tests run on: no simulated latency so a canvas renders
+    /// content instead of a skeleton, and an in-memory store so a preview never writes to
+    /// the real watchlist.
     static func preview() -> AppEnvironment {
-        AppEnvironment(marketService: FakeMarketService(latency: .zero))
+        AppEnvironment(
+            marketService: FakeMarketService(latency: .zero),
+            modelContainer: (try? PersistenceController.makeContainer(inMemory: true))
+                ?? PersistenceController.makeAppContainer()
+        )
     }
 }

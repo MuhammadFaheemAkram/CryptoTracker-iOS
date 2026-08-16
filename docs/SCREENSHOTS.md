@@ -4,6 +4,42 @@ Captured on iPhone 17 Pro. Screens are added as their phase lands.
 
 ---
 
+## Phase 4 — Watchlist and coin detail
+
+### Coin detail
+
+The chart on the left has been open for about half a minute. Its points arrived one at a
+time from the live stream and accumulate in a bounded 60-tick buffer, so it grows while you
+watch it — the "7D" tab beside it plots the seeded week instead, which is full from the
+moment the screen appears.
+
+| Live ticks | Seeded 7 days |
+|---|---|
+| ![Coin detail, live ticks](screenshots/detail-live-light.png) | ![Coin detail, seven-day range](screenshots/detail-live-dark.png) |
+
+Swift Charts here, hand-drawn `Path` in the row sparkline. At 46×24 points the framework's
+axes and scales are pure overhead in a scrolling list; at 220 points tall they are exactly
+what you want.
+
+### Watchlist
+
+Starred coins in the user's own order, persisted in SwiftData and priced by the same stream
+as the market. Swipe to unwatch, drag to reorder — the order survives relaunch.
+
+| Light | Dark |
+|---|---|
+| ![Watchlist, light appearance](screenshots/watchlist-light.png) | ![Watchlist, dark appearance](screenshots/watchlist-dark.png) |
+
+### Stars in the market
+
+Tapping a star does not update the row. It writes to the store, the store republishes, and
+every pipeline that depends on watch state re-derives — which is why Market, Watchlist and
+Coin Detail can never disagree about a star.
+
+![Market with starred coins](screenshots/market-watchlist-light.png)
+
+---
+
 ## Phase 3 — A market that moves
 
 Both frames were captured from a running app, a fraction of a second apart. The tinted
@@ -81,6 +117,5 @@ Preferences arrive in Phase 6; what ships now is the gallery link and an about s
 
 | Phase | Screens |
 |---|---|
-| 4 | Watchlist, and coin detail with its Swift Charts price chart |
 | 5 | Portfolio with live totals and the allocation donut |
 | 6 | Settings with currency, tick interval and appearance |

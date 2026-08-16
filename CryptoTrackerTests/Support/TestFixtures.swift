@@ -128,6 +128,7 @@ final class StubMarketRepository: MarketRepository {
     var delay: Duration
 
     private let subject = CurrentValueSubject<[String: Quote], Never>([:])
+    private let coinsSubject = CurrentValueSubject<[Coin], Never>([])
 
     private(set) var isLive = false
     private(set) var interval: TickInterval = .standard
@@ -146,11 +147,18 @@ final class StubMarketRepository: MarketRepository {
 
     var quotes: AnyPublisher<[String: Quote], Never> { subject.eraseToAnyPublisher() }
 
+    var coins: AnyPublisher<[Coin], Never> { coinsSubject.eraseToAnyPublisher() }
+
+    func coin(id: String) -> Coin? {
+        coinsSubject.value.first { $0.id == id }
+    }
+
     func loadSeed() async throws -> MarketSeed {
         if delay > .zero {
             try await Task.sleep(for: delay)
         }
         let seed = try result.get()
+        coinsSubject.send(seed.coins)
         subject.send(seed.quotes)
         return seed
     }

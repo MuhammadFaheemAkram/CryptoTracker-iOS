@@ -76,10 +76,18 @@ They solve different problems, and the app uses each where it fits:
 |---|---|---|
 | Load the seed once, handle failure | `async`/`await` | `MarketService.coins()` |
 | A value that keeps changing | Combine publisher | `PriceTicker.quotes` |
-| Four inputs, one derived output | `CombineLatest4` | market list derivation |
+| Several inputs, one derived output | `CombineLatest4` | market list derivation |
 | Coalesce rapid keystrokes | `debounce` | search |
 | Compare each value to the previous | `scan` | price direction / flash |
+| Accumulate a stream's history | `scan` | the coin-detail chart buffer |
+| Broadcast a stored change | `CurrentValueSubject` | `WatchlistRepository` |
+| Write to a local store | synchronous `throws` | `toggle(_:)`, `move(…)` |
 | Hold view state SwiftUI renders | `@Observable` | every view model |
+
+Persisted state is not special: the watchlist arrives as a publisher and the market pipeline
+treats it exactly like the price stream. Tapping a star writes to the store, the store
+republishes, and every screen that depends on watch state re-derives. Nothing updates a row
+in place, which is what makes it impossible for two screens to disagree.
 
 The bridge between them is deliberate and always in the same shape: **view models own
 Combine subscriptions and publish results into `@Observable` state.** Views never see a
@@ -186,8 +194,8 @@ Every phase adds **one** layer to `AppEnvironment` and nothing anywhere else:
 
 ```text
 Phase 2  MarketService + MarketRepository + LoadMarketUseCase   ← done
-Phase 3  PriceTicker + ObserveQuotesUseCase
-Phase 4  ModelContainer + WatchlistRepository
+Phase 3  PriceTicker + ObserveQuotesUseCase                     ← done
+Phase 4  ModelContainer + WatchlistRepository                   ← done
 Phase 5  PortfolioRepository
 Phase 6  SettingsStore
 ```

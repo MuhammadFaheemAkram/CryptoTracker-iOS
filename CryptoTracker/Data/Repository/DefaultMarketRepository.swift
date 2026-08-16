@@ -19,6 +19,8 @@ import Foundation
 final class DefaultMarketRepository: MarketRepository {
     private let service: MarketService
     private let ticker: PriceTicker
+    private let coinsSubject = CurrentValueSubject<[Coin], Never>([])
+    private var index: [String: Coin] = [:]
 
     init(service: MarketService, ticker: PriceTicker) {
         self.service = service
@@ -36,8 +38,17 @@ final class DefaultMarketRepository: MarketRepository {
         // list showing one set of numbers and a ticker moving another.
         ticker.seed(seed.quotes)
 
+        index = Dictionary(uniqueKeysWithValues: seed.coins.map { ($0.id, $0) })
+        coinsSubject.send(seed.coins)
+
         return seed
     }
+
+    // MARK: - Catalogue
+
+    var coins: AnyPublisher<[Coin], Never> { coinsSubject.eraseToAnyPublisher() }
+
+    func coin(id: String) -> Coin? { index[id] }
 
     // MARK: - Live stream
 

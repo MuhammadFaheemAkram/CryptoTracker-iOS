@@ -17,16 +17,16 @@ import Foundation
 ///
 /// ```text
 ///  coins ────────────┐
-///                    ├─ CombineLatest ─┐
-///  quotes + scan ────┘                 │
-///                                      ├──────────┐
-///  searchText ─ debounce ─ dedupe ─────┤          │
-///                                      ├─ CombineLatest4 ─ map ─ receive(on:) ─ sink
-///  sortOption ─ dedupe ────────────────┤                    │
-///                                      │              derive → render
-///  currency ─── dedupe ────────────────┘                    │
-///                                                           ▼
-///                                                       MarketState
+///  quotes + scan ────┼─ CombineLatest3 ─┐
+///  watchlist ────────┘                  │
+///                                       ├──────────┐
+///  searchText ─ debounce ─ dedupe ──────┤          │
+///                                       ├─ CombineLatest4 ─ map ─ receive(on:) ─ sink
+///  sortOption ─ dedupe ─────────────────┤                    │
+///                                       │              derive → render
+///  currency ─── dedupe ─────────────────┘                    │
+///                                                            ▼
+///                                                        MarketState
 /// ```
 ///
 /// Phase 2 did the same job with a property setter that called `rebuild()`. That worked
@@ -59,17 +59,22 @@ final class MarketViewModel {
     /// Whether the market is currently moving — drives the "Live" badge.
     var isLive: Bool { repository.isLive }
 
+    /// A failed star, surfaced as a transient alert. `nil` when there is nothing to report.
+    var watchError: AppError?
+
     // MARK: - Pipeline inputs
 
     private let searchSubject = CurrentValueSubject<String, Never>("")
     private let sortSubject = CurrentValueSubject<SortOption, Never>(.rank)
     private let currencySubject = CurrentValueSubject<Currency, Never>(.usd)
-    private let coinsSubject = CurrentValueSubject<[Coin], Never>([])
 
     // MARK: - Dependencies
 
     private let loadMarket: LoadMarketUseCase
+    private let observeCoins: ObserveCoinsUseCase
     private let observeQuotes: ObserveQuotesUseCase
+    private let observeWatchlist: ObserveWatchlistUseCase
+    private let toggleWatch: ToggleWatchUseCase
     private let repository: MarketRepository
     private let debounceInterval: DispatchQueue.SchedulerTimeType.Stride
     private let scheduler: DispatchQueue
@@ -79,14 +84,20 @@ final class MarketViewModel {
 
     init(
         loadMarket: LoadMarketUseCase,
+        observeCoins: ObserveCoinsUseCase,
         observeQuotes: ObserveQuotesUseCase,
+        observeWatchlist: ObserveWatchlistUseCase,
+        toggleWatch: ToggleWatchUseCase,
         repository: MarketRepository,
         currency: Currency = .usd,
         debounceInterval: DispatchQueue.SchedulerTimeType.Stride = .milliseconds(300),
         scheduler: DispatchQueue = .main
     ) {
         self.loadMarket = loadMarket
+        self.observeCoins = observeCoins
         self.observeQuotes = observeQuotes
+        self.observeWatchlist = observeWatchlist
+        self.toggleWatch = toggleWatch
         self.repository = repository
         self.debounceInterval = debounceInterval
         self.scheduler = scheduler
@@ -102,9 +113,10 @@ final class MarketViewModel {
         if !hasLoaded { state = .loading }
 
         do {
-            let seed = try await loadMarket.execute()
+            // The catalogue is published by the repository, so nothing here has to hold
+            // the returned seed — loading it is enough.
+            _ = try await loadMarket.execute()
             hasLoaded = true
-            coinsSubject.send(seed.coins)
             bindIfNeeded()
             repository.startLiveUpdates()
         } catch is CancellationError {
@@ -128,6 +140,25 @@ final class MarketViewModel {
         searchSubject.send("")
     }
 
+    /// Stars or unstars a coin.
+    ///
+    /// The row does not update itself. The write goes to the store, the store republishes,
+    /// and the pipeline re-derives every row — a round trip that costs microseconds and is
+    /// what keeps Market, Watchlist and Coin Detail from ever disagreeing about a star.
+    func toggleStar(_ coinID: String) {
+        do {
+            try toggleWatch.execute(coinID)
+        } catch {
+            // A star that silently fails is worse than one that says so — but it must not
+            // replace a working market with an error screen either.
+            watchError = error as? AppError ?? .unknown(String(describing: error))
+        }
+    }
+
+    func dismissWatchError() {
+        watchError = nil
+    }
+
     // MARK: - The pipeline
 
     /// Subscribes once, after the first successful load.
@@ -137,12 +168,13 @@ final class MarketViewModel {
     private func bindIfNeeded() {
         guard cancellables.isEmpty else { return }
 
-        // Two streams that always travel together: the coins never change after load, the
-        // quotes change on every tick. Pairing them first keeps the outer operator at
-        // exactly four inputs.
-        let market = Publishers.CombineLatest(
-            coinsSubject,
-            observeQuotes.execute()
+        // Three streams that describe *the market itself*: the catalogue, the live prices,
+        // and which coins are starred. Pairing them first keeps the outer operator at
+        // exactly four inputs — `CombineLatest4` is the widest arity Combine offers.
+        let market = Publishers.CombineLatest3(
+            observeCoins.execute(),
+            observeQuotes.execute(),
+            observeWatchlist.execute()
         )
 
         // `debounce` waits for a pause in typing, so "b", "bi", "bit", "bitc" cost one
@@ -159,11 +191,12 @@ final class MarketViewModel {
             currencySubject.removeDuplicates()
         )
         .map { market, query, sort, currency -> MarketState in
-            let (coins, snapshot) = market
+            let (coins, snapshot, watchlist) = market
             let rows = Self.buildRows(
                 coins: coins,
                 quotes: snapshot.quotes,
                 directions: snapshot.directions,
+                watchlist: watchlist,
                 query: query,
                 sort: sort
             )
@@ -190,6 +223,7 @@ final class MarketViewModel {
         coins: [Coin],
         quotes: [String: Quote],
         directions: [String: PriceDirection] = [:],
+        watchlist: Watchlist = .empty,
         query: String,
         sort: SortOption
     ) -> [MarketCoin] {
@@ -202,7 +236,8 @@ final class MarketViewModel {
             return MarketCoin(
                 coin: coin,
                 quote: quote,
-                direction: directions[coin.id] ?? .flat
+                direction: directions[coin.id] ?? .flat,
+                isWatched: watchlist.contains(coin.id)
             )
         }
 

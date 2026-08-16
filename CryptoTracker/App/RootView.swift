@@ -61,7 +61,7 @@ struct RootView: View {
     private func root(for tab: AppTab) -> some View {
         switch tab {
         case .market: MarketView(model: environment.makeMarketViewModel())
-        case .watchlist: WatchlistView()
+        case .watchlist: WatchlistView(model: environment.makeWatchlistViewModel())
         case .portfolio: PortfolioView()
         case .settings: SettingsView()
         }
@@ -70,8 +70,13 @@ struct RootView: View {
     @ViewBuilder
     private func destination(for route: Route) -> some View {
         switch route {
-        case .coinDetail(let id): CoinDetailView(coinID: id)
-        case .designSystem: DesignSystemGalleryView()
+        case .coinDetail(let id):
+            // A fresh view model per push: the live chart accumulates ticks from the moment
+            // the screen opens, and reusing one would show the previous coin's history.
+            CoinDetailView(model: environment.makeCoinDetailViewModel(coinID: id))
+                .id(id)
+        case .designSystem:
+            DesignSystemGalleryView()
         }
     }
 }

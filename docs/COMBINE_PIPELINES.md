@@ -13,8 +13,9 @@ that is `async`. A market that will not sit still is a stream — that is Combin
 
 1. [The price ticker](#1-the-price-ticker) — the source
 2. [Direction via `scan`](#2-direction-via-scan) — comparing each tick with the last
-3. [The market derivation](#3-the-market-derivation) — `CombineLatest4` over five inputs
+3. [The market derivation](#3-the-market-derivation) — `CombineLatest4` over six inputs
 4. [Search debounce](#4-search-debounce) — coalescing keystrokes
+4b. [The chart buffer](#4b-the-chart-buffer--scan-again-accumulating) — `scan` accumulating
 5. [The price flash](#5-the-price-flash) — where the stream becomes pixels
 6. [Combine ↔ Observation](#6-combine--observation) — the bridge
 7. [Isolation and Swift 6](#7-isolation-and-swift-6) — why this is all `@MainActor`
@@ -127,11 +128,14 @@ The rows on screen are a derivation of **five** inputs. Nothing appends to or fi
 stored array; when any input changes, the list is recomputed from scratch.
 
 ```text
- coinsSubject ─────────────┐
- (static after load)       ├── CombineLatest ──┐
+ coins ────────────────────┐
+ (loaded once)             │
+                           ├── CombineLatest3 ─┐
+ ticker.quotes ─ scan ─────┤                   │
+ (every tick)              │                   │
                            │                   │
- ticker.quotes ─ scan ─────┘                   │
- (every tick)                                  │
+ watchlist (SwiftData) ────┘                   │
+ (every star)                                  │
                                                ├── CombineLatest4 ── map ── receive(on:) ── sink
  searchText ─ debounce(300ms) ─ removeDup ─────┤          │                                  │
                                                │     derive → render                         ▼
@@ -140,12 +144,16 @@ stored array; when any input changes, the list is recomputed from scratch.
  currency ─── removeDuplicates ────────────────┘          │
                                                           ▼
                                             buildRows(coins, quotes, directions,
-                                                      query, sort)      ← pure, nonisolated
-                                            render(rows, currency)      ← pure, nonisolated
+                                                      watchlist, query, sort)  ← pure, nonisolated
+                                            render(rows, currency)             ← pure, nonisolated
 ```
 
 ```swift
-let market = Publishers.CombineLatest(coinsSubject, observeQuotes.execute())
+let market = Publishers.CombineLatest3(
+    observeCoins.execute(),
+    observeQuotes.execute(),
+    observeWatchlist.execute()
+)
 
 let query = searchSubject
     .debounce(for: debounceInterval, scheduler: scheduler)
@@ -153,9 +161,10 @@ let query = searchSubject
 
 Publishers.CombineLatest4(market, query, sortSubject.removeDuplicates(), currencySubject.removeDuplicates())
     .map { market, query, sort, currency -> MarketState in
-        let (coins, snapshot) = market
+        let (coins, snapshot, watchlist) = market
         let rows = Self.buildRows(coins: coins, quotes: snapshot.quotes,
-                                  directions: snapshot.directions, query: query, sort: sort)
+                                  directions: snapshot.directions, watchlist: watchlist,
+                                  query: query, sort: sort)
         return rows.isEmpty ? .empty : .loaded(Self.render(rows, currency: currency))
     }
     .receive(on: scheduler)
@@ -172,8 +181,13 @@ Publishers.CombineLatest4(market, query, sortSubject.removeDuplicates(), currenc
 | `combineLatest` | Emits the latest of each whenever any changes | ✅ Exactly the semantics of "derive from the current state of everything" |
 
 **Why the inputs are nested.** `CombineLatest4` is the widest arity Combine provides.
-Pairing coins with quotes first — they always travel together — keeps the outer operator at
-four while feeding it five real inputs.
+Grouping the three that describe *the market itself* — the catalogue, the live prices and
+which coins are starred — keeps the outer operator at four while feeding it six real inputs.
+
+**A stored value is just another input.** The watchlist comes from SwiftData, not from a
+timer, and the pipeline cannot tell the difference. Tapping a star writes to the store; the
+store republishes; every row re-derives with its new `isWatched`. Nothing updates a row in
+place, which is why Market, Watchlist and Coin Detail can never disagree about a star.
 
 **Why `removeDuplicates` on sort and currency.** SwiftUI can write the same value to a
 binding more than once. Without it, re-selecting the sort order you are already on would
@@ -225,6 +239,44 @@ milliseconds. A suite that sleeps for real debounce windows is slow *and* flaky.
 > latest) value in each fixed window regardless of whether typing stopped, so a fast typist
 > gets a search fired mid-word. Debounce is "wait for a pause"; throttle is "at most this
 > often".
+
+---
+
+## 4b. The chart buffer — `scan` again, accumulating
+
+`Feature/CoinDetail/CoinDetailViewModel.swift`
+
+The second `scan` in the app, for a different reason. The first compares consecutive
+snapshots; this one **accumulates** one coin's prices into a bounded buffer:
+
+```text
+quotes  ──[snapshot]──[snapshot]──[snapshot]──[snapshot]──▶
+              │            │           │           │
+            scan         scan        scan        scan
+              ▼            ▼           ▼           ▼
+          [1 point]   [2 points]  [3 points]  [4 points]     the chart grows as you watch
+```
+
+```swift
+observeQuotes.execute()
+    .scan((snapshot: QuoteSnapshot.empty, history: TickHistory(capacity: capacity))) { state, snapshot in
+        guard let quote = snapshot.quotes[coinID] else { return (snapshot, state.history) }
+        let point = PricePoint(date: quote.updatedAt, price: quote.price)
+        return (snapshot, state.history.appending(point))
+    }
+```
+
+**One accumulator, not two subscriptions.** Deriving the buffer in a separate chain off the
+same publisher would make `CombineLatest` fire twice per tick — once for the new quote, once
+for the new buffer — leaving a frame where the chart is one point behind the header.
+Carrying both through a single accumulator keeps them in step by construction.
+
+**Bounded, because sessions are long.** An hour of one-second ticks is 3,600 points,
+re-plotted on every tick, for a chart 350 points wide. `TickHistory` holds sixty.
+
+**The state is a value type.** `TickHistory.appending(_:)` returns a new history rather than
+mutating one, which is what lets it be threaded through `scan` at all — and what lets
+`TickHistoryTests` pin its whole contract without a stream, a chart or a clock.
 
 ---
 
@@ -322,6 +374,8 @@ test. Marking them nonisolated says they depend on nothing but their arguments.
 | `scan` directions | Call `QuoteSnapshot.advanced(to:)` directly — no subscription at all | `QuoteSnapshotTests` |
 | Debounce coalescing | `PublisherProbe` records every emission, so the *count* can be asserted | `SearchDebounceTests` |
 | Whole-pipeline behaviour | `StubMarketRepository.emit(_:)` stands in for a tick | `MarketViewModelTests` |
+| The chart buffer | Call `TickHistory.appending(_:)` directly — no stream needed | `TickHistoryTests` |
+| A store feeding a pipeline | A real in-memory SwiftData container, one per test | `WatchlistViewModelTests` |
 
 Two rules the suite follows:
 
