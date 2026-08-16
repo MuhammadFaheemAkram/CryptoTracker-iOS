@@ -46,8 +46,13 @@ xcodebuild test -scheme CryptoTracker -destination 'platform=iOS Simulator,name=
 | `Decimal input` | Locale separators, grouping, malformed input rejected rather than truncated, round-tripping |
 | `Holding editor` | Pre-filling, live validation, empty buy price as an airdrop, live price and preview, failed saves |
 | `Portfolio view model` | Ticks and edits both revaluing, ordering, allocation, and the header agreeing with its rows |
+| `Settings store` | Defaults on a fresh install, round-tripping through `UserDefaults`, publishing on change, no-op writes suppressed, unrecognised stored values falling back |
+| `Settings view model` | Reads current on creation, writes through, and picks up a change made elsewhere |
+| `Appearance mapping` | System maps to no override |
+| `Tick interval` | Only paused has no schedule |
+| `Settings drive the app` | Currency reformats the market without a reload; the interval restarts the ticker; a paused market survives backgrounding; a stored currency is live on the first frame |
 
-**223 tests, 32 suites.** Each later phase adds its own — see [ROADMAP.md](ROADMAP.md).
+**239 tests, 37 suites**, running in about a second.
 
 ### Two bugs these suites caught before the app ran
 
@@ -86,6 +91,11 @@ Not tested:
 **Inject the locale.** Formatting helpers take `locale: Locale = .autoupdatingCurrent`,
 and every test passes `Locale(identifier: "en_US")`. A formatting suite that follows the
 machine's region passes locally and fails in CI.
+
+**Inject the storage.** Every SwiftData test builds its own in-memory `ModelContainer`, and
+every settings test builds its own `UserDefaults` suite and removes it afterwards. A test
+that writes to `UserDefaults.standard` changes the simulator's real app state and leaks into
+every test that runs after it.
 
 **Serialize `@MainActor` suites.** Swift Testing runs tests in parallel by default; suites
 driving main-actor types are marked `.serialized`.

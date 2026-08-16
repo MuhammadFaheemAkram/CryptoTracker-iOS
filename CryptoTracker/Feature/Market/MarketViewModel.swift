@@ -52,9 +52,10 @@ final class MarketViewModel {
         set { sortSubject.send(newValue) }
     }
 
-    /// Fixed to USD until Phase 6 hands over a settings store; the pipeline already treats
-    /// it as a live input, so that change is one line here and nothing anywhere else.
-    var currency: Currency { currencySubject.value }
+    /// Whatever the user picked in Settings. The pipeline has treated currency as a live
+    /// input since Phase 3, so switching from a local subject to the settings store changed
+    /// the source and nothing else.
+    private(set) var currency: Currency = .usd
 
     /// Whether the market is currently moving — drives the "Live" badge.
     var isLive: Bool { repository.isLive }
@@ -66,7 +67,6 @@ final class MarketViewModel {
 
     private let searchSubject = CurrentValueSubject<String, Never>("")
     private let sortSubject = CurrentValueSubject<SortOption, Never>(.rank)
-    private let currencySubject = CurrentValueSubject<Currency, Never>(.usd)
 
     // MARK: - Dependencies
 
@@ -74,6 +74,7 @@ final class MarketViewModel {
     private let observeCoins: ObserveCoinsUseCase
     private let observeQuotes: ObserveQuotesUseCase
     private let observeWatchlist: ObserveWatchlistUseCase
+    private let observeSettings: ObserveSettingsUseCase
     private let toggleWatch: ToggleWatchUseCase
     private let repository: MarketRepository
     private let debounceInterval: DispatchQueue.SchedulerTimeType.Stride
@@ -87,9 +88,9 @@ final class MarketViewModel {
         observeCoins: ObserveCoinsUseCase,
         observeQuotes: ObserveQuotesUseCase,
         observeWatchlist: ObserveWatchlistUseCase,
+        observeSettings: ObserveSettingsUseCase,
         toggleWatch: ToggleWatchUseCase,
         repository: MarketRepository,
-        currency: Currency = .usd,
         debounceInterval: DispatchQueue.SchedulerTimeType.Stride = .milliseconds(300),
         scheduler: DispatchQueue = .main
     ) {
@@ -97,11 +98,12 @@ final class MarketViewModel {
         self.observeCoins = observeCoins
         self.observeQuotes = observeQuotes
         self.observeWatchlist = observeWatchlist
+        self.observeSettings = observeSettings
         self.toggleWatch = toggleWatch
         self.repository = repository
         self.debounceInterval = debounceInterval
         self.scheduler = scheduler
-        self.currencySubject.value = currency
+        self.currency = observeSettings.current.currency
     }
 
     // MARK: - Intents
@@ -130,10 +132,6 @@ final class MarketViewModel {
             guard !hasLoaded else { return }
             state = .error(error as? AppError ?? .unknown(String(describing: error)))
         }
-    }
-
-    func setCurrency(_ currency: Currency) {
-        currencySubject.send(currency)
     }
 
     func clearSearch() {
@@ -188,9 +186,9 @@ final class MarketViewModel {
             market,
             query,
             sortSubject.removeDuplicates(),
-            currencySubject.removeDuplicates()
+            observeSettings.currency()
         )
-        .map { market, query, sort, currency -> MarketState in
+        .map { market, query, sort, currency -> (MarketState, Currency) in
             let (coins, snapshot, watchlist) = market
             let rows = Self.buildRows(
                 coins: coins,
@@ -200,13 +198,17 @@ final class MarketViewModel {
                 query: query,
                 sort: sort
             )
-            return rows.isEmpty ? .empty : .loaded(Self.render(rows, currency: currency))
+            let state: MarketState = rows.isEmpty
+                ? .empty
+                : .loaded(Self.render(rows, currency: currency))
+            return (state, currency)
         }
         // Not optional. The closure below touches main-actor state, and the compiler
         // cannot prove which thread a publisher delivers on — `receive(on:)` is what
         // makes the assumption true rather than merely unchecked.
         .receive(on: scheduler)
-        .sink { [weak self] state in
+        .sink { [weak self] state, currency in
+            self?.currency = currency
             self?.state = state
         }
         .store(in: &cancellables)

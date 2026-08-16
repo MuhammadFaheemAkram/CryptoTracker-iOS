@@ -49,29 +49,29 @@ final class WatchlistViewModel {
     private let observeCoins: ObserveCoinsUseCase
     private let observeQuotes: ObserveQuotesUseCase
     private let observeWatchlist: ObserveWatchlistUseCase
+    private let observeSettings: ObserveSettingsUseCase
     private let removeFromWatchlist: RemoveFromWatchlistUseCase
     private let reorderWatchlist: ReorderWatchlistUseCase
     private let scheduler: DispatchQueue
 
-    private let currencySubject: CurrentValueSubject<Currency, Never>
     private var cancellables = Set<AnyCancellable>()
 
     init(
         observeCoins: ObserveCoinsUseCase,
         observeQuotes: ObserveQuotesUseCase,
         observeWatchlist: ObserveWatchlistUseCase,
+        observeSettings: ObserveSettingsUseCase,
         removeFromWatchlist: RemoveFromWatchlistUseCase,
         reorderWatchlist: ReorderWatchlistUseCase,
-        currency: Currency = .usd,
         scheduler: DispatchQueue = .main
     ) {
         self.observeCoins = observeCoins
         self.observeQuotes = observeQuotes
         self.observeWatchlist = observeWatchlist
+        self.observeSettings = observeSettings
         self.removeFromWatchlist = removeFromWatchlist
         self.reorderWatchlist = reorderWatchlist
-        self.currency = currency
-        self.currencySubject = CurrentValueSubject(currency)
+        self.currency = observeSettings.current.currency
         self.scheduler = scheduler
         bind()
     }
@@ -93,11 +93,6 @@ final class WatchlistViewModel {
         perform { try reorderWatchlist.execute(fromOffsets: offsets, toOffset: destination) }
     }
 
-    func setCurrency(_ currency: Currency) {
-        self.currency = currency
-        currencySubject.send(currency)
-    }
-
     func dismissError() {
         actionError = nil
     }
@@ -117,16 +112,18 @@ final class WatchlistViewModel {
             observeCoins.execute(),
             observeQuotes.execute(),
             observeWatchlist.execute(),
-            currencySubject.removeDuplicates()
+            observeSettings.currency()
         )
-        .map { coins, snapshot, watchlist, currency -> WatchlistState in
+        .map { coins, snapshot, watchlist, currency -> (WatchlistState, Currency) in
             let rows = Self.buildRows(coins: coins, snapshot: snapshot, watchlist: watchlist)
-            return rows.isEmpty
+            let state: WatchlistState = rows.isEmpty
                 ? .empty
                 : .loaded(MarketViewModel.render(rows, currency: currency))
+            return (state, currency)
         }
         .receive(on: scheduler)
-        .sink { [weak self] state in
+        .sink { [weak self] state, currency in
+            self?.currency = currency
             self?.state = state
         }
         .store(in: &cancellables)

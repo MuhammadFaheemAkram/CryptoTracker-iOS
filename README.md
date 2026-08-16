@@ -50,7 +50,7 @@ deliberate, and it is the heart of the demo.
 
 ## Project status
 
-Built in strict phases, one commit each.
+Built in strict phases, one commit each. **All six are complete.**
 
 | Phase | Scope | Status |
 |------:|-------|--------|
@@ -59,14 +59,14 @@ Built in strict phases, one commit each.
 | 3 | **Live prices with Combine** — ticker, `CombineLatest4`, `scan` flashes | ✅ Done |
 | 4 | Watchlist (SwiftData) + coin detail with Swift Charts | ✅ Done |
 | 5 | Portfolio with live valuation + allocation donut | ✅ Done |
-| 6 | Settings, documentation, CI polish | ⬜ Planned |
+| 6 | Settings, documentation, CI polish | ✅ Done |
 
-See [`docs/ROADMAP.md`](docs/ROADMAP.md) for the detail, and
-[`docs/PHASE_5_SUMMARY.md`](docs/PHASE_5_SUMMARY.md) for what landed in the current phase.
+See [`docs/ROADMAP.md`](docs/ROADMAP.md) for what each phase delivered, and each
+`PHASE_N_SUMMARY.md` for a write-up including the mistakes that phase caught.
 
-**The market is live as of Phase 3.** Prices move on a timer, rows flash green and red as
-they change, search is debounced, and sorting and currency re-derive the list reactively —
-all through one `CombineLatest4`. Every pipeline is documented in
+**The market is live.** Prices move on a timer, rows flash green and red as they change,
+search is debounced, and sorting, watch state and currency all re-derive the list reactively
+through one `CombineLatest4`. Every pipeline is documented marble by marble in
 [`docs/COMBINE_PIPELINES.md`](docs/COMBINE_PIPELINES.md).
 
 ---
@@ -158,7 +158,7 @@ CryptoTracker/
 │   ├── Networking/   MarketService protocol, FakeMarketService, DTOs, JSON seed
 │   ├── Prices/       PriceTicker — the Combine price engine
 │   ├── Persistence/  ModelContainer, @Model types (WatchItem, HoldingRecord)
-│   └── Storage/      SettingsStore                                                (Phase 6)
+│   └── Storage/      UserDefaultsSettingsStore
 ├── Domain/
 │   ├── Model/        Coin, Quote, MarketCoin, PortfolioPosition, PriceDirection…
 │   ├── Repository/   protocols
@@ -260,7 +260,7 @@ structs, never `@Model` objects, so persistence stays an implementation detail.
 xcodebuild test -scheme CryptoTracker -destination 'platform=iOS Simulator,name=iPhone 17 Pro'
 ```
 
-**223 tests across 32 suites** today: navigation, formatting, seed decoding, mapping,
+**239 tests across 37 suites** today: navigation, formatting, seed decoding, mapping,
 service and repository behaviour, the market derivation, the Combine pipelines — ticker
 emissions, `scan` directions, debounce coalescing, whole-pipeline re-derivation — and
 SwiftData persistence against a fresh in-memory container per test, and the
@@ -290,6 +290,7 @@ is bounded, so a stalled stream fails loudly instead of hanging. Details in
 | [PHASE_3_SUMMARY.md](docs/PHASE_3_SUMMARY.md) | Live prices, and what the pipeline replaced |
 | [PHASE_4_SUMMARY.md](docs/PHASE_4_SUMMARY.md) | Watchlist persistence and the coin detail chart |
 | [PHASE_5_SUMMARY.md](docs/PHASE_5_SUMMARY.md) | Live portfolio valuation, and the four ways the maths goes wrong |
+| [PHASE_6_SUMMARY.md](docs/PHASE_6_SUMMARY.md) | Settings, and what it cost to add them |
 
 Learning notes and interview notes are finalised at the end of the project; both grow one
 section per phase.
@@ -298,13 +299,18 @@ section per phase.
 
 ## Screenshots
 
-| Live market | Coin detail | Portfolio |
+| Market | Coin detail | Portfolio |
 |---|---|---|
-| ![Live market, dark](docs/screenshots/market-live-dark.png) | ![Coin detail](docs/screenshots/detail-live-light.png) | ![Portfolio](docs/screenshots/portfolio-dark.png) |
+| ![Live market](docs/screenshots/market-dark.png) | ![Coin detail](docs/screenshots/detail-live-light.png) | ![Portfolio](docs/screenshots/portfolio-dark.png) |
+
+| Watchlist | Add holding | Settings |
+|---|---|---|
+| ![Watchlist](docs/screenshots/watchlist-light.png) | ![Add holding](docs/screenshots/holding-editor-dark.png) | ![Settings](docs/screenshots/settings-light.png) |
 
 The tinted washes behind the prices are live flashes — green where the last tick raised the
-price, red where it lowered it; in the first frame the digits are caught mid-roll. The chart
-in the second is built from ticks accumulated since that screen opened.
+price, red where it lowered it. The chart in the second frame is built from ticks
+accumulated since that screen opened. Every screen, in both appearances, is in
+[`docs/SCREENSHOTS.md`](docs/SCREENSHOTS.md).
 
 More, including both appearances, in [`docs/SCREENSHOTS.md`](docs/SCREENSHOTS.md).
 

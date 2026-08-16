@@ -206,3 +206,23 @@ struct StubMarketService: MarketService {
         return dtos
     }
 }
+
+// MARK: - Settings
+
+/// A settings store backed by a throwaway `UserDefaults` suite.
+///
+/// Every test that needs settings gets its own, so nothing leaks into the simulator's
+/// shared defaults or into another test.
+@MainActor
+func makeTestSettingsStore(
+    currency: Currency = .usd,
+    tickInterval: TickInterval = .standard,
+    appearance: AppearanceMode = .system
+) -> UserDefaultsSettingsStore {
+    let defaults = UserDefaults(suiteName: "test-\(UUID().uuidString)")!
+    let store = UserDefaultsSettingsStore(defaults: defaults)
+    store.setCurrency(currency)
+    store.setTickInterval(tickInterval)
+    store.setAppearance(appearance)
+    return store
+}

@@ -18,6 +18,10 @@ struct RootView: View {
 
     var body: some View {
         tabs
+            // One override for the whole app. `nil` means "follow the system", which is
+            // what `preferredColorScheme` already expects — the absence of an override
+            // rather than a third case to handle.
+            .preferredColorScheme(environment.appearance.colorScheme)
             .sheet(item: sheetBinding) { sheet in
                 // Presented from the root rather than from Portfolio, so "Add to portfolio"
                 // works from Coin Detail on any tab without each screen owning a copy.
@@ -82,7 +86,7 @@ struct RootView: View {
         case .market: MarketView(model: environment.makeMarketViewModel())
         case .watchlist: WatchlistView(model: environment.makeWatchlistViewModel())
         case .portfolio: PortfolioView(model: environment.makePortfolioViewModel())
-        case .settings: SettingsView()
+        case .settings: SettingsView(model: environment.makeSettingsViewModel())
         }
     }
 

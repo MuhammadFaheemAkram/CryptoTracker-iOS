@@ -96,6 +96,7 @@ struct HoldingEditorViewModelTests {
             mode: mode,
             observeCoins: ObserveCoinsUseCase(repository: market),
             observeQuotes: ObserveQuotesUseCase(repository: market),
+            observeSettings: ObserveSettingsUseCase(repository: makeTestSettingsStore()),
             addHolding: AddHoldingUseCase(repository: portfolio),
             updateHolding: UpdateHoldingUseCase(repository: portfolio),
             locale: Locale(identifier: "en_US")
@@ -209,6 +210,7 @@ struct HoldingEditorViewModelTests {
             mode: .edit(original),
             observeCoins: ObserveCoinsUseCase(repository: market),
             observeQuotes: ObserveQuotesUseCase(repository: market),
+            observeSettings: ObserveSettingsUseCase(repository: makeTestSettingsStore()),
             addHolding: AddHoldingUseCase(repository: portfolio),
             updateHolding: UpdateHoldingUseCase(repository: portfolio),
             locale: Locale(identifier: "en_US")

@@ -189,6 +189,7 @@ struct MarketViewModelTests {
             observeCoins: ObserveCoinsUseCase(repository: repository),
             observeQuotes: ObserveQuotesUseCase(repository: repository),
             observeWatchlist: ObserveWatchlistUseCase(repository: watchlist),
+            observeSettings: ObserveSettingsUseCase(repository: makeTestSettingsStore()),
             toggleWatch: ToggleWatchUseCase(repository: watchlist),
             repository: repository,
             // No debounce window in tests: the coalescing itself is covered by
@@ -314,19 +315,6 @@ struct MarketViewModelTests {
 
         model.sortOption = .name
         #expect(await waitUntil { model.state.rows.first?.id == "aptos" })
-    }
-
-    @Test("Changing the currency reformats every price without another load")
-    func currencyRederives() async throws {
-        let repository = StubMarketRepository()
-        let (model, _, container) = try await loaded(repository)
-        defer { _ = container }
-
-        model.setCurrency(.gbp)
-
-        #expect(await waitUntil { model.state.rows.first?.priceText.contains("£") == true })
-        // The list was re-rendered, not re-fetched.
-        #expect(repository.startCount == 1)
     }
 
     @Test("Search and sort compose without either resetting the other")

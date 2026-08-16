@@ -9,7 +9,38 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-Phase 6 — see [`docs/ROADMAP.md`](docs/ROADMAP.md).
+Ideas beyond the six phases are in [`docs/ROADMAP.md`](docs/ROADMAP.md#beyond-the-six-phases).
+
+---
+
+## [1.0.0] — 2026-08-17 — Phase 6: Settings, Documentation and CI
+
+All six phases complete: 239 tests in 37 suites, running in about a second.
+
+### Added
+
+**Settings**
+- `AppSettings` (currency, tick interval, appearance) and `AppearanceMode`
+- `SettingsRepository` protocol and `UserDefaultsSettingsStore` — the same defaults keys
+  `@AppStorage` would use, exposed as a publisher so non-view code can subscribe
+- `ObserveSettingsUseCase`, `UpdateCurrencyUseCase`, `UpdateIntervalUseCase`,
+  `UpdateThemeUseCase`
+- Settings screen with currency, live-update interval and appearance pickers
+
+**Wiring**
+- Currency now comes from the settings stream in Market, Watchlist, Portfolio, Coin Detail
+  and the holding editor — one line per view model; no pipeline changed shape
+- The composition root drives the ticker's interval and mirrors appearance for `RootView`
+- A paused market stays paused across backgrounding
+
+**Tests**
+- 16 new (239 total, 37 suites): store persistence, fallbacks for unrecognised stored
+  values, no-op write suppression, and each setting's effect end to end
+
+**Documentation**
+- `docs/PHASE_6_SUMMARY.md`, and a final pass over every other document
+- A complete real screenshot set — every screen, both appearances, captured from the
+  running app
 
 ---
 

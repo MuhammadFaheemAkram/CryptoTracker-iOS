@@ -101,17 +101,23 @@ sheet routing as data, `SectorMark`, validation at the form and at the boundary.
 
 ---
 
-## ⬜ Phase 6 — Settings, documentation, CI
+## ✅ Phase 6 — Settings, documentation, CI
 
 `docs(project): finalize cryptotracker documentation and CI setup`
 
-- Fiat currency (reformats every price live), tick interval (restarts the ticker),
-  appearance — all behind a `SettingsStore`
-- Finalised `README`, `docs/*` including `DATA_MODEL.md`, `LEARNING_NOTES.md` and
-  `INTERVIEW_NOTES.md`
-- CI polish, animation polish, cleanup
+- `AppSettings`, `AppearanceMode`, `SettingsRepository` and a `UserDefaults`-backed store
+  that publishes changes and ignores no-op writes
+- Fiat currency reformats every price live, the tick interval drives the ticker (including
+  pausing it), appearance switches the whole app — each written once and consumed by
+  pipelines that already treated it as an input
+- Finalised `README` and every document; a complete real screenshot set for every screen in
+  both appearances
+- 16 new tests: store persistence and fallbacks, and each setting's effect end to end
 
-New concepts: `@AppStorage` behind a store, driving a live pipeline from user preferences.
+New concepts: `UserDefaults` behind a store rather than `@AppStorage`, treating persisted
+preferences as untrusted input, and driving live pipelines from user settings.
+
+→ [PHASE_6_SUMMARY.md](PHASE_6_SUMMARY.md)
 
 ---
 

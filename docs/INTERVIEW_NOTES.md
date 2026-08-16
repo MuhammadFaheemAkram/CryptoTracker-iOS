@@ -1,9 +1,8 @@
 # Interview Notes
 
-Questions this codebase invites, with answers grounded in the actual code. Grows one
-section per phase; finalised at the end of the project.
+Questions this codebase invites, with answers grounded in the actual code.
 
-**Current coverage: Phases 1–5.**
+**Complete: all six phases.**
 
 ---
 
@@ -428,7 +427,49 @@ aggregate differently.
 
 ---
 
-## Coming in later phases
+## Settings, and the architecture test
 
-Driving the live pipelines from user preferences: currency and tick interval move behind a
-settings store, and the pipelines that already treat them as inputs should need no changes.
+**Why a settings store rather than `@AppStorage`?**
+`@AppStorage` invalidates the view that declares it, which is no use to four view models and
+a price ticker. A store keeps the same defaults keys and publishes changes so anything can
+subscribe. It also concentrates the key strings in one file.
+
+**How much code did adding settings take?**
+One line per view model. Currency had been an input to every pricing pipeline since Phase 3;
+Phase 6 only changed where that input comes from. No pipeline changed shape and no
+derivation function was touched — which was the real test of whether the earlier phases drew
+their seams in the right places.
+
+**How do you guarantee a stored setting is applied on the first frame?**
+Seed from `observeSettings.current` in `init`, then subscribe. Waiting for the first
+published value renders one frame in the wrong currency. There is a test asserting a stored
+currency is live before anything renders.
+
+**What if `UserDefaults` holds a value your enum doesn't know?**
+Fall back to the default. `UserDefaults` survives downgrades, so a value written by a newer
+build is a real scenario, and crashing on launch is the worst possible answer.
+
+**The user pauses the market, backgrounds the app, comes back. What happens?**
+It stays paused. `resumeLiveUpdates()` reads the interval and does nothing when it is
+`.paused`. There is a test, because "the app quietly undid my setting" is infuriating to
+users and rarely checked by developers.
+
+---
+
+## Closing questions
+
+**What would you change if you started again?**
+Very little structurally — the phase-by-phase build meant each layer was added with a real
+consumer, so nothing is speculative. The one thing I would do earlier is the design-system
+gallery: it caught two layout bugs in Phase 1 that previews had hidden, and the sooner it
+exists the sooner it earns that.
+
+**What's the weakest part of the app?**
+Currency conversion is cosmetic — the app holds one price series, so changing currency
+changes the symbol and not the rate. It is honest given there is no FX source, but it is the
+one place where the UI implies more than the data supports. It is documented as such.
+
+**What would you do next?**
+Prove the abstraction by replacing `FakeMarketService` with a real one and the ticker with a
+WebSocket. The architecture assumes that is a one-line change at the composition root;
+until someone does it, that is a claim rather than a fact.

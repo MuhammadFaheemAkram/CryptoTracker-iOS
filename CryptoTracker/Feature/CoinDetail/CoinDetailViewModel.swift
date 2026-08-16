@@ -71,11 +71,11 @@ final class CoinDetailViewModel {
     private let observeCoins: ObserveCoinsUseCase
     private let observeQuotes: ObserveQuotesUseCase
     private let observeWatchlist: ObserveWatchlistUseCase
+    private let observeSettings: ObserveSettingsUseCase
     private let toggleWatch: ToggleWatchUseCase
     private let historyCapacity: Int
     private let scheduler: DispatchQueue
 
-    private let currencySubject: CurrentValueSubject<Currency, Never>
     private var cancellables = Set<AnyCancellable>()
 
     init(
@@ -83,8 +83,8 @@ final class CoinDetailViewModel {
         observeCoins: ObserveCoinsUseCase,
         observeQuotes: ObserveQuotesUseCase,
         observeWatchlist: ObserveWatchlistUseCase,
+        observeSettings: ObserveSettingsUseCase,
         toggleWatch: ToggleWatchUseCase,
-        currency: Currency = .usd,
         historyCapacity: Int = 60,
         scheduler: DispatchQueue = .main
     ) {
@@ -92,9 +92,9 @@ final class CoinDetailViewModel {
         self.observeCoins = observeCoins
         self.observeQuotes = observeQuotes
         self.observeWatchlist = observeWatchlist
+        self.observeSettings = observeSettings
         self.toggleWatch = toggleWatch
-        self.currency = currency
-        self.currencySubject = CurrentValueSubject(currency)
+        self.currency = observeSettings.current.currency
         self.historyCapacity = historyCapacity
         self.scheduler = scheduler
         bind()
@@ -133,11 +133,6 @@ final class CoinDetailViewModel {
         }
     }
 
-    func setCurrency(_ currency: Currency) {
-        self.currency = currency
-        currencySubject.send(currency)
-    }
-
     func dismissError() {
         actionError = nil
     }
@@ -169,30 +164,34 @@ final class CoinDetailViewModel {
             observeCoins.execute(),
             stream,
             observeWatchlist.execute(),
-            currencySubject.removeDuplicates()
+            observeSettings.currency()
         )
-        .map { coins, stream, watchlist, _ -> CoinDetailState in
+        .map { coins, stream, watchlist, currency -> (CoinDetailState, Currency) in
             guard
                 let coin = coins.first(where: { $0.id == coinID }),
                 let quote = stream.snapshot.quotes[coinID]
             else {
                 // Before the seed loads there is no catalogue at all, which is "not yet"
                 // rather than "no such coin" — the view keeps its skeleton.
-                return coins.isEmpty ? .loading : .notFound
+                return (coins.isEmpty ? .loading : .notFound, currency)
             }
 
-            return .loaded(
-                CoinDetail(
-                    coin: coin,
-                    quote: quote,
-                    direction: stream.snapshot.direction(for: coinID),
-                    isWatched: watchlist.contains(coinID),
-                    history: stream.history
-                )
+            return (
+                .loaded(
+                    CoinDetail(
+                        coin: coin,
+                        quote: quote,
+                        direction: stream.snapshot.direction(for: coinID),
+                        isWatched: watchlist.contains(coinID),
+                        history: stream.history
+                    )
+                ),
+                currency
             )
         }
         .receive(on: scheduler)
-        .sink { [weak self] state in
+        .sink { [weak self] state, currency in
+            self?.currency = currency
             self?.state = state
         }
         .store(in: &cancellables)

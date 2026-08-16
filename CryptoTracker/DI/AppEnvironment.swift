@@ -5,6 +5,7 @@
 //  Created by BitFuse on 16/08/2026.
 //
 
+import Combine
 import SwiftData
 import SwiftUI
 
@@ -18,9 +19,14 @@ import SwiftUI
 /// Swapping `FakeMarketService` for a `URLSessionMarketService` is a change to the default
 /// argument below and nothing else. Each remaining phase adds one layer here:
 ///
+/// The graph is complete as of Phase 6:
+///
 /// ```text
-/// Phase 5  PortfolioRepository
-/// Phase 6  SettingsStore  (currency + tick interval move here)
+/// FakeMarketService ──▶ DefaultMarketRepository ──▶ LoadMarket / ObserveCoins / ObserveQuotes
+/// PriceTicker       ──┘
+/// ModelContainer    ──▶ SwiftDataWatchlistRepository ──▶ watchlist use cases
+///                   └─▶ SwiftDataPortfolioRepository ──▶ portfolio use cases
+/// UserDefaults      ──▶ UserDefaultsSettingsStore    ──▶ settings use cases
 /// ```
 @MainActor
 @Observable
@@ -36,6 +42,7 @@ final class AppEnvironment {
     let marketRepository: MarketRepository
     let watchlistRepository: WatchlistRepository
     let portfolioRepository: PortfolioRepository
+    let settingsRepository: SettingsRepository
 
     // Use cases
     let loadMarket: LoadMarketUseCase
@@ -49,11 +56,22 @@ final class AppEnvironment {
     let addHolding: AddHoldingUseCase
     let updateHolding: UpdateHoldingUseCase
     let removeHolding: RemoveHoldingUseCase
+    let observeSettings: ObserveSettingsUseCase
+    let updateCurrency: UpdateCurrencyUseCase
+    let updateInterval: UpdateIntervalUseCase
+    let updateTheme: UpdateThemeUseCase
+
+    /// The light/dark override, mirrored here so `RootView` can apply it without
+    /// subscribing to settings itself.
+    private(set) var appearance: AppearanceMode = .system
+
+    private var cancellables = Set<AnyCancellable>()
 
     init(
         marketService: MarketService = FakeMarketService(),
         priceTicker: PriceTicker = PriceTicker(),
         modelContainer: ModelContainer = PersistenceController.makeAppContainer(),
+        settingsRepository: SettingsRepository = UserDefaultsSettingsStore(),
         router: Router = Router()
     ) {
         self.router = router
@@ -70,6 +88,8 @@ final class AppEnvironment {
         let portfolioRepository = SwiftDataPortfolioRepository(container: modelContainer)
         self.portfolioRepository = portfolioRepository
 
+        self.settingsRepository = settingsRepository
+
         self.loadMarket = LoadMarketUseCase(repository: marketRepository)
         self.observeCoins = ObserveCoinsUseCase(repository: marketRepository)
         self.observeQuotes = ObserveQuotesUseCase(repository: marketRepository)
@@ -81,6 +101,36 @@ final class AppEnvironment {
         self.addHolding = AddHoldingUseCase(repository: portfolioRepository)
         self.updateHolding = UpdateHoldingUseCase(repository: portfolioRepository)
         self.removeHolding = RemoveHoldingUseCase(repository: portfolioRepository)
+        self.observeSettings = ObserveSettingsUseCase(repository: settingsRepository)
+        self.updateCurrency = UpdateCurrencyUseCase(repository: settingsRepository)
+        self.updateInterval = UpdateIntervalUseCase(repository: settingsRepository)
+        self.updateTheme = UpdateThemeUseCase(repository: settingsRepository)
+
+        bindSettings()
+    }
+
+    /// The two settings that are not just formatting.
+    ///
+    /// Currency reaches the screens through their own pipelines; these two have no view to
+    /// subscribe on their behalf, so the composition root does it. Doing it here rather
+    /// than in the Settings screen means the interval still applies when the app relaunches
+    /// straight into another tab.
+    private func bindSettings() {
+        settingsRepository.settings
+            .map(\.tickInterval)
+            .removeDuplicates()
+            .sink { [weak self] interval in
+                self?.marketRepository.setInterval(interval)
+            }
+            .store(in: &cancellables)
+
+        settingsRepository.settings
+            .map(\.appearance)
+            .removeDuplicates()
+            .sink { [weak self] appearance in
+                self?.appearance = appearance
+            }
+            .store(in: &cancellables)
     }
 
     // MARK: - View models
@@ -93,6 +143,7 @@ final class AppEnvironment {
             observeCoins: observeCoins,
             observeQuotes: observeQuotes,
             observeWatchlist: observeWatchlist,
+            observeSettings: observeSettings,
             toggleWatch: toggleWatch,
             repository: marketRepository
         )
@@ -103,6 +154,7 @@ final class AppEnvironment {
             observeCoins: observeCoins,
             observeQuotes: observeQuotes,
             observeWatchlist: observeWatchlist,
+            observeSettings: observeSettings,
             removeFromWatchlist: removeFromWatchlist,
             reorderWatchlist: reorderWatchlist
         )
@@ -114,6 +166,7 @@ final class AppEnvironment {
             observeCoins: observeCoins,
             observeQuotes: observeQuotes,
             observeWatchlist: observeWatchlist,
+            observeSettings: observeSettings,
             toggleWatch: toggleWatch
         )
     }
@@ -123,6 +176,7 @@ final class AppEnvironment {
             observeCoins: observeCoins,
             observeQuotes: observeQuotes,
             observeHoldings: observeHoldings,
+            observeSettings: observeSettings,
             removeHolding: removeHolding
         )
     }
@@ -143,6 +197,7 @@ final class AppEnvironment {
             mode: mode,
             observeCoins: observeCoins,
             observeQuotes: observeQuotes,
+            observeSettings: observeSettings,
             addHolding: addHolding,
             updateHolding: updateHolding
         )
@@ -164,9 +219,13 @@ final class AppEnvironment {
         marketRepository.stopLiveUpdates()
     }
 
-    /// Phase 6 calls this from the Settings picker.
-    func setTickInterval(_ interval: TickInterval) {
-        marketRepository.setInterval(interval)
+    func makeSettingsViewModel() -> SettingsViewModel {
+        SettingsViewModel(
+            observeSettings: observeSettings,
+            updateCurrency: updateCurrency,
+            updateInterval: updateInterval,
+            updateTheme: updateTheme
+        )
     }
 
     // MARK: - Graphs
@@ -183,7 +242,12 @@ final class AppEnvironment {
         AppEnvironment(
             marketService: FakeMarketService(latency: .zero),
             modelContainer: (try? PersistenceController.makeContainer(inMemory: true))
-                ?? PersistenceController.makeAppContainer()
+                ?? PersistenceController.makeAppContainer(),
+            // A preview that wrote to the real defaults would change the running app's
+            // settings from the canvas.
+            settingsRepository: UserDefaultsSettingsStore(
+                defaults: UserDefaults(suiteName: "preview") ?? .standard
+            )
         )
     }
 }

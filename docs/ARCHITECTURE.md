@@ -82,6 +82,7 @@ They solve different problems, and the app uses each where it fits:
 | Accumulate a stream's history | `scan` | the coin-detail chart buffer |
 | Broadcast a stored change | `CurrentValueSubject` | `WatchlistRepository` |
 | Write to a local store | synchronous `throws` | `toggle(_:)`, `move(…)` |
+| Broadcast a preference | `CurrentValueSubject` | `UserDefaultsSettingsStore` |
 | Hold view state SwiftUI renders | `@Observable` | every view model |
 
 Persisted state is not special: the watchlist arrives as a publisher and the market pipeline
@@ -116,7 +117,7 @@ Four kinds of "coin" exist, on purpose:
 | Type | Layer | Shape | Lives as long as |
 |---|---|---|---|
 | `CoinDTO` | Core/Networking | `Codable`, mirrors the JSON | The decode call |
-| `WatchItem`, `Holding` | Core/Persistence | `@Model`, mirrors the store | The `ModelContext` |
+| `WatchItem`, `HoldingRecord` | Core/Persistence | `@Model`, mirrors the store | The `ModelContext` |
 | `Coin`, `Quote`, `MarketCoin` | Domain | `Sendable` struct, mirrors the *problem* | The app |
 | `CoinRowModel` | DesignSystem | Pre-formatted strings, mirrors the *pixels* | One render |
 
@@ -155,13 +156,14 @@ then parses with `en_US_POSIX` pinned.
 
 ## Navigation
 
-`Router` holds one `[Route]` per tab:
+`Router` holds one `[Route]` per tab, plus one optional sheet:
 
 ```swift
 @MainActor @Observable final class Router {
     var selectedTab: AppTab = .market
     var marketPath: [Route] = []
     var watchlistPath: [Route] = []
+    var presentedSheet: SheetRoute?
     // …
 }
 ```
@@ -171,6 +173,8 @@ then parses with `en_US_POSIX` pinned.
 - All destinations resolve in one `switch` in `RootView`; a screen pushing `.coinDetail`
   never learns which view answers it.
 - Re-selecting the active tab pops it to root, matching platform behaviour.
+- Sheets are a separate enum: a modal has no stack, no back button and no per-tab history,
+  and one optional means two cannot be presented at once.
 
 ---
 
@@ -193,12 +197,16 @@ own in-memory container.
 Every phase adds **one** layer to `AppEnvironment` and nothing anywhere else:
 
 ```text
-Phase 2  MarketService + MarketRepository + LoadMarketUseCase   ← done
-Phase 3  PriceTicker + ObserveQuotesUseCase                     ← done
-Phase 4  ModelContainer + WatchlistRepository                   ← done
-Phase 5  PortfolioRepository
-Phase 6  SettingsStore
+FakeMarketService ──▶ DefaultMarketRepository ──▶ LoadMarket / ObserveCoins / ObserveQuotes
+PriceTicker       ──┘
+ModelContainer    ──▶ SwiftDataWatchlistRepository ──▶ watchlist use cases
+                  └─▶ SwiftDataPortfolioRepository ──▶ portfolio use cases
+UserDefaults      ──▶ UserDefaultsSettingsStore    ──▶ settings use cases
 ```
+
+Each phase added exactly one row to that table and nothing else. Phase 6's settings store
+was the last, and adding it changed one line in each view model that formats money —
+currency had been a pipeline input since Phase 3, so only its source moved.
 
 View models are built here too, via `makeMarketViewModel()` and friends, so a screen
 receives its dependencies rather than reaching for them. `RootView` calls those factories

@@ -123,6 +123,7 @@ struct CoinDetailViewModelTests {
             observeCoins: ObserveCoinsUseCase(repository: market),
             observeQuotes: ObserveQuotesUseCase(repository: market),
             observeWatchlist: ObserveWatchlistUseCase(repository: watchlist),
+            observeSettings: ObserveSettingsUseCase(repository: makeTestSettingsStore()),
             toggleWatch: ToggleWatchUseCase(repository: watchlist),
             historyCapacity: historyCapacity
         )

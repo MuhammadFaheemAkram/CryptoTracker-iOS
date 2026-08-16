@@ -44,6 +44,7 @@ final class HoldingEditorViewModel {
 
     private let observeCoins: ObserveCoinsUseCase
     private let observeQuotes: ObserveQuotesUseCase
+    private let observeSettings: ObserveSettingsUseCase
     private let addHolding: AddHoldingUseCase
     private let updateHolding: UpdateHoldingUseCase
     private let locale: Locale
@@ -55,17 +56,18 @@ final class HoldingEditorViewModel {
         mode: Mode,
         observeCoins: ObserveCoinsUseCase,
         observeQuotes: ObserveQuotesUseCase,
+        observeSettings: ObserveSettingsUseCase,
         addHolding: AddHoldingUseCase,
         updateHolding: UpdateHoldingUseCase,
-        currency: Currency = .usd,
         locale: Locale = .autoupdatingCurrent
     ) {
         self.mode = mode
         self.observeCoins = observeCoins
         self.observeQuotes = observeQuotes
+        self.observeSettings = observeSettings
         self.addHolding = addHolding
         self.updateHolding = updateHolding
-        self.currency = currency
+        self.currency = observeSettings.current.currency
         self.locale = locale
 
         switch mode {
@@ -192,6 +194,13 @@ final class HoldingEditorViewModel {
             .receive(on: DispatchQueue.main)
             .sink { [weak self] snapshot in
                 self?.latestQuotes = snapshot.quotes
+            }
+            .store(in: &cancellables)
+
+        observeSettings.currency()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] currency in
+                self?.currency = currency
             }
             .store(in: &cancellables)
     }

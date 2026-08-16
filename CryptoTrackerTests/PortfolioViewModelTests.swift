@@ -26,6 +26,7 @@ struct PortfolioViewModelTests {
             observeCoins: ObserveCoinsUseCase(repository: market),
             observeQuotes: ObserveQuotesUseCase(repository: market),
             observeHoldings: ObserveHoldingsUseCase(repository: portfolio),
+            observeSettings: ObserveSettingsUseCase(repository: makeTestSettingsStore()),
             removeHolding: RemoveHoldingUseCase(repository: portfolio)
         )
         return (model, market, portfolio, container)
@@ -166,21 +167,30 @@ struct PortfolioViewModelTests {
         #expect(abs(slices.reduce(0.0) { $0 + $1.percentage } - 100) < 0.001)
     }
 
-    @Test("Changing the currency does not disturb the valuation")
+    @Test("Changing the currency reformats without disturbing the valuation")
     func currencyChangeKeepsValues() async throws {
-        let (model, market, portfolio, container) = try makeEnvironment()
-        defer { _ = container }
+        let container = try PersistenceController.makeContainer(inMemory: true)
+        let portfolio = SwiftDataPortfolioRepository(container: container)
+        let market = StubMarketRepository()
+        let settings = makeTestSettingsStore()
+
+        let model = PortfolioViewModel(
+            observeCoins: ObserveCoinsUseCase(repository: market),
+            observeQuotes: ObserveQuotesUseCase(repository: market),
+            observeHoldings: ObserveHoldingsUseCase(repository: portfolio),
+            observeSettings: ObserveSettingsUseCase(repository: settings),
+            removeHolding: RemoveHoldingUseCase(repository: portfolio)
+        )
 
         _ = try await market.loadSeed()
         try portfolio.add(Holding(coinID: "bitcoin", amount: 1, buyPrice: 1))
         #expect(await waitUntil { !model.state.valuation.isEmpty })
         let before = model.state.valuation.totalValue
 
-        model.setCurrency(.gbp)
-        await settle()
+        settings.setCurrency(.gbp)
 
+        #expect(await waitUntil { model.currency == .gbp })
         // Only the formatting changes; the app holds one price series, not one per fiat.
-        #expect(model.currency == .gbp)
         #expect(model.state.valuation.totalValue == before)
     }
 }

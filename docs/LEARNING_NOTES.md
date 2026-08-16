@@ -1,10 +1,9 @@
 # Learning Notes
 
 Every iOS and Swift concept CryptoTracker demonstrates, with the reason it is here rather
-than just the fact that it is. This document grows one section per phase and is finalised
-at the end of the project.
+than just the fact that it is.
 
-**Current coverage: Phases 1–5.**
+**Complete: all six phases.**
 
 ---
 
@@ -583,6 +582,46 @@ Bitcoin wedges reads as a bug.
 
 ---
 
-## Coming in later phases
-- `@AppStorage` behind a settings store (Phase 6)
-- Currency and tick interval driving the live pipelines (Phase 6)
+## Preferences as a stream
+
+```swift
+@MainActor final class UserDefaultsSettingsStore: SettingsRepository {
+    private let subject: CurrentValueSubject<AppSettings, Never>
+}
+```
+
+**Why not `@AppStorage`.** It is a property wrapper for *views*: it reads `UserDefaults` and
+invalidates the view that declares it. The currency here has to reach four view models and
+the tick interval has to reach a price ticker, none of which are views. A store keeps the
+same defaults keys and publishes changes, so anything can subscribe — and the key strings
+live in exactly one file, where a typo cannot silently create a second setting.
+
+**`UserDefaults` is untrusted input.** It survives app downgrades, so a raw value written by
+a newer build is a real scenario. Unrecognised values fall back rather than crashing on
+launch.
+
+**Suppress no-op writes.** Re-selecting the option you are already on would otherwise
+restart the ticker and re-derive four screens for nothing.
+
+**"Follow the system" is an absence, not a case.** `AppearanceMode.system` maps to `nil`,
+which is exactly what `preferredColorScheme` already means by it.
+
+**Seed synchronously, then subscribe.** Each view model reads `observeSettings.current` in
+`init` before subscribing. Waiting for the first published value renders one frame in
+dollars before switching to yen.
+
+---
+
+## The test of an architecture
+
+Phase 6 added three settings. Because currency had been an *input* to every pricing pipeline
+since Phase 3 — first a local subject, then the settings store — switching the source was
+one line per view model:
+
+```swift
+- currencySubject.removeDuplicates()
++ observeSettings.currency()
+```
+
+No pipeline changed shape. No derivation function was touched. That is what the seams were
+for, and it is why the last phase was the smallest.
