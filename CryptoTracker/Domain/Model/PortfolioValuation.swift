@@ -11,18 +11,34 @@ import Foundation
 ///
 /// Everything here is derived. Nothing is stored, and nothing is cached — a position is
 /// what a holding and a quote add up to at this instant, recomputed on every tick.
+/// One coin held, valued (Phase 7A: one row per COIN, computed from its ledger).
+///
+/// Before 7A a row was one holding ("0.5 BTC bought at 58,000"); two purchases of Bitcoin were two rows. Now
+/// the transactions are replayed FIFO (`Ledger`) and a row is what is left of a coin: how much, what it cost
+/// (the open lots), and what selling part of it already made (`realized`). All money is in the display
+/// currency: costs converted at each transaction's own day's rate, the price at today's.
 struct PortfolioPosition: Identifiable, Sendable, Equatable {
-    let id: UUID
     let coin: Coin
     let amount: Decimal
-    let buyPrice: Decimal
+    /// What the coins still held cost, fees included (FIFO).
+    let costBasis: Decimal
+    /// Profit already made by selling part of this coin.
+    let realized: Decimal
+    /// The price now, in the display currency.
     let currentPrice: Decimal
     let change24hPct: Double
     let direction: PriceDirection
+    /// How many ledger entries made this position.
+    let transactions: Int
+
+    var id: String { coin.id }
 
     var currentValue: Decimal { amount * currentPrice }
-    var costBasis: Decimal { amount * buyPrice }
+    /// UNREALISED profit: what the coins held would make if sold now.
     var profit: Decimal { currentValue - costBasis }
+
+    /// What one coin cost on average: the break-even price.
+    var averageCost: Decimal { amount == 0 ? 0 : costBasis / amount }
 
     /// Profit as a percentage of what was paid.
     ///
@@ -41,25 +57,44 @@ struct PortfolioPosition: Identifiable, Sendable, Equatable {
     }
 }
 
-/// The whole portfolio at one moment.
-///
-/// Totals are computed in `init` from the positions, so a valuation cannot exist whose
-/// header disagrees with its rows — the classic bug where a total is updated in one place
-/// and a row in another is unrepresentable here.
+/// A coin sold completely: nothing held, but the profit it made is real and stays on the screen.
+struct ClosedPosition: Identifiable, Sendable, Equatable {
+    let coin: Coin
+    let realized: Decimal
+    let transactions: Int
+
+    var id: String { coin.id }
+}
+
 struct PortfolioValuation: Sendable, Equatable {
     let positions: [PortfolioPosition]
+    /// Phase 7A: coins sold completely, by name.
+    let closed: [ClosedPosition]
+    /// Phase 7A: the currency every amount here is in.
+    let currency: DisplayCurrency
+    /// Phase 7A: some transaction's exchange rate wasn't known, so its cost was counted 1:1.
+    let hasMissingRates: Bool
     let totalValue: Decimal
     let totalCost: Decimal
+    /// Unrealised: moves with the market.
     let totalProfit: Decimal
     let totalProfitPct: Double
+    /// Phase 7A: realised profit, open positions' partial sales plus every closed position.
+    let totalRealized: Decimal
     /// Weighted 24h change of the whole portfolio.
     let change24hPct: Double
 
     static let empty = PortfolioValuation(positions: [])
 
-    var isEmpty: Bool { positions.isEmpty }
+    /// Nothing held and nothing ever sold.
+    var isEmpty: Bool { positions.isEmpty && closed.isEmpty }
 
-    init(positions: [PortfolioPosition]) {
+    init(
+        positions: [PortfolioPosition],
+        closed: [ClosedPosition] = [],
+        currency: DisplayCurrency = .usd,
+        hasMissingRates: Bool = false
+    ) {
         // Sorted by what they are worth now: the biggest holding is the one a user opens
         // the screen to check. Rank breaks ties so the order never wobbles between ticks.
         self.positions = positions.sorted {
@@ -67,6 +102,9 @@ struct PortfolioValuation: Sendable, Equatable {
                 ? $0.coin.rank < $1.coin.rank
                 : $0.currentValue > $1.currentValue
         }
+        self.closed = closed.sorted { $0.coin.name < $1.coin.name }
+        self.currency = currency
+        self.hasMissingRates = hasMissingRates
 
         let value = positions.reduce(Decimal.zero) { $0 + $1.currentValue }
         let cost = positions.reduce(Decimal.zero) { $0 + $1.costBasis }
@@ -75,6 +113,8 @@ struct PortfolioValuation: Sendable, Equatable {
         self.totalCost = cost
         self.totalProfit = value - cost
         self.totalProfitPct = cost == 0 ? 0 : ((value - cost) / cost).doubleValue * 100
+        self.totalRealized = positions.reduce(Decimal.zero) { $0 + $1.realized }
+            + closed.reduce(Decimal.zero) { $0 + $1.realized }
         self.change24hPct = Self.weightedChange24h(positions: positions, totalValue: value)
     }
 
@@ -112,9 +152,8 @@ struct PortfolioValuation: Sendable, Equatable {
 
     /// Slices for the allocation chart, aggregated **per coin**.
     ///
-    /// Rows stay one-per-holding, because two separate purchases of Bitcoin are two facts
-    /// the user entered. A donut with two Bitcoin wedges, though, reads as a bug — so the
-    /// chart groups by coin.
+    /// Since 7A rows are already one per coin; the grouping stays as a guarantee, because a
+    /// donut with two Bitcoin wedges reads as a bug.
     func allocationSlices(limit: Int = 6) -> [AllocationSlice] {
         guard totalValue != 0 else { return [] }
 

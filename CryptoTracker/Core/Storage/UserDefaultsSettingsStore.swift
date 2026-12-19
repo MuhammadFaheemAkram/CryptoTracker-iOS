@@ -62,6 +62,13 @@ final class UserDefaultsSettingsStore: SettingsRepository {
         update { $0.appearance = appearance }
     }
 
+    func applyAccountSettings(currency: Currency?, appearance: AppearanceMode?) {
+        update {
+            if let currency { $0.currency = currency }
+            if let appearance { $0.appearance = appearance }
+        }
+    }
+
     /// Writes to disk and republishes, but only when something actually changed.
     ///
     /// Re-selecting the option you are already on would otherwise restart the ticker and

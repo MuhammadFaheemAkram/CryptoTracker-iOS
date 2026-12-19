@@ -1,0 +1,12 @@
+// CryptoTracker.xcconfig: build settings for the app target (Phase 7A).
+//
+// THE SERVER THE APP TALKS TO
+// The default is the CryptoTracker API's Compose stack on this Mac (nginx on port 8096), which the simulator
+// reaches at 127.0.0.1. To point a build somewhere else (a phone on the same Wi-Fi needs the Mac's LAN
+// address), copy Local.xcconfig.example to Local.xcconfig and change it there: that file is git-ignored, so
+// a personal address never ends up in the repository. Android's equivalent: -PcryptoTrackerApiBaseUrl.
+//
+// `$()` stops xcconfig reading `//` as the start of a comment.
+CRYPTOTRACKER_API_BASE_URL = http:/$()/127.0.0.1:8096/v1/
+
+#include? "Local.xcconfig"

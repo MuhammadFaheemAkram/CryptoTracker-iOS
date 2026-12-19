@@ -141,7 +141,8 @@ struct MarketRenderingTests {
     @Test("Rendering formats the price in the requested currency")
     func rendersCurrency() throws {
         let dollars = MarketViewModel.render(domainRows, currency: .usd, locale: usd)
-        let pounds = MarketViewModel.render(domainRows, currency: .gbp, locale: usd)
+        // A rate of 1 isolates the formatting: the conversion itself is tested with ExchangeRates.
+        let pounds = MarketViewModel.render(domainRows, currency: DisplayCurrency(currency: .gbp, rate: 1), locale: usd)
 
         #expect(try #require(dollars.first).priceText == "$67,240.50")
         #expect(try #require(pounds.first).priceText == "£67,240.50")
@@ -189,7 +190,7 @@ struct MarketViewModelTests {
             observeCoins: ObserveCoinsUseCase(repository: repository),
             observeQuotes: ObserveQuotesUseCase(repository: repository),
             observeWatchlist: ObserveWatchlistUseCase(repository: watchlist),
-            observeSettings: ObserveSettingsUseCase(repository: makeTestSettingsStore()),
+            observeCurrency: makeCurrencyUseCase(settings: makeTestSettingsStore()),
             toggleWatch: ToggleWatchUseCase(repository: watchlist),
             repository: repository,
             // No debounce window in tests: the coalescing itself is covered by

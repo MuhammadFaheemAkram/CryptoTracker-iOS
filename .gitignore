@@ -38,3 +38,6 @@ fastlane/test_output
 
 # Misc
 *.log
+
+# Phase 7A: a personal API address (see Config/CryptoTracker.xcconfig)
+Config/Local.xcconfig

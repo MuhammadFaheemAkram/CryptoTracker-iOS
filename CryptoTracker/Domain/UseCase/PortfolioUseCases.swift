@@ -8,62 +8,53 @@
 import Combine
 import Foundation
 
-/// Streams the user's holdings.
+// Phase 7A: the portfolio is a ledger. Holdings became transactions (buy, sell, transfer in), and these use
+// cases are where the ledger's rules are enforced for EVERY caller, the editor and any future import alike.
+
 @MainActor
-struct ObserveHoldingsUseCase {
+struct ObserveTransactionsUseCase {
     private let repository: PortfolioRepository
 
     init(repository: PortfolioRepository) {
         self.repository = repository
     }
 
-    func execute() -> AnyPublisher<[Holding], Never> {
-        repository.holdings
+    /// Newest first.
+    func execute() -> AnyPublisher<[Transaction], Never> {
+        repository.transactions
     }
 
-    /// Direct read, for the editor sheet opening on an existing holding.
-    func holding(id: UUID) -> Holding? {
+    /// Direct read, for the editor sheet opening on an existing transaction.
+    func transaction(id: UUID) -> Transaction? {
         repository.current.first { $0.id == id }
     }
+
+    var current: [Transaction] { repository.current }
 }
 
-/// Records a purchase.
 @MainActor
-struct AddHoldingUseCase {
+struct SaveTransactionUseCase {
     private let repository: PortfolioRepository
 
     init(repository: PortfolioRepository) {
         self.repository = repository
     }
 
-    func execute(_ holding: Holding) throws {
-        // A zero or negative amount is not a holding. Rejecting it here rather than in the
-        // form means every caller gets the rule, including a future import or deep link.
-        guard holding.amount > 0 else { throw AppError.validation("Amount must be greater than zero.") }
-        guard holding.buyPrice >= 0 else { throw AppError.validation("Buy price cannot be negative.") }
-        try repository.add(holding)
+    /// Adds a new transaction or replaces the one with the same id.
+    func execute(_ transaction: Transaction) throws {
+        guard transaction.amount > 0 else { throw AppError.validation("Amount must be more than zero.") }
+        guard transaction.price >= 0 else { throw AppError.validation("Price cannot be negative.") }
+        guard transaction.fee >= 0 else { throw AppError.validation("A fee cannot be negative.") }
+        // The FIFO rule, the server's: never below zero, at any moment.
+        if let problem = TransactionValidator.balanceProblem(transaction, ledger: repository.current) {
+            throw AppError.validation(problem + ".")
+        }
+        try repository.save(transaction)
     }
 }
 
-/// Edits an existing holding.
 @MainActor
-struct UpdateHoldingUseCase {
-    private let repository: PortfolioRepository
-
-    init(repository: PortfolioRepository) {
-        self.repository = repository
-    }
-
-    func execute(_ holding: Holding) throws {
-        guard holding.amount > 0 else { throw AppError.validation("Amount must be greater than zero.") }
-        guard holding.buyPrice >= 0 else { throw AppError.validation("Buy price cannot be negative.") }
-        try repository.update(holding)
-    }
-}
-
-/// Deletes a holding.
-@MainActor
-struct RemoveHoldingUseCase {
+struct DeleteTransactionUseCase {
     private let repository: PortfolioRepository
 
     init(repository: PortfolioRepository) {
@@ -71,6 +62,11 @@ struct RemoveHoldingUseCase {
     }
 
     func execute(id: UUID) throws {
-        try repository.remove(id: id)
+        // Deleting a purchase that a later sale needed would leave that sale short: refused here, as the
+        // server would refuse it.
+        if let problem = TransactionValidator.deleteProblem(id, ledger: repository.current) {
+            throw AppError.validation(problem)
+        }
+        try repository.delete(id: id)
     }
 }

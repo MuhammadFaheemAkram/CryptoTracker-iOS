@@ -50,7 +50,8 @@ deliberate, and it is the heart of the demo.
 
 ## Project status
 
-Built in strict phases, one commit each. **All six are complete.**
+Built in strict phases, one commit each. **All six are complete**, and Phase 7A (branch
+`feature/api-binding`) connects the app to its real backend, the CryptoTracker API.
 
 | Phase | Scope | Status |
 |------:|-------|--------|
@@ -60,11 +61,14 @@ Built in strict phases, one commit each. **All six are complete.**
 | 4 | Watchlist (SwiftData) + coin detail with Swift Charts | ✅ Done |
 | 5 | Portfolio with live valuation + allocation donut | ✅ Done |
 | 6 | Settings, documentation, CI polish | ✅ Done |
+| 7A | **The real API** — market, FX, a FIFO transaction ledger, sign-in and two-way sync | ✅ Done |
+| 7B | Live WebSocket stream, price alerts, notifications, push | ⏳ Next |
 
 See [`docs/ROADMAP.md`](docs/ROADMAP.md) for what each phase delivered, and each
 `PHASE_N_SUMMARY.md` for a write-up including the mistakes that phase caught.
 
-**The market is live.** Prices move on a timer, rows flash green and red as they change,
+**The market is live, and real.** Since 7A prices come from the API (polled at the Settings
+interval until 7B's WebSocket), rows flash green and red as they change,
 search is debounced, and sorting, watch state and currency all re-derive the list reactively
 through one `CombineLatest4`. Every pipeline is documented marble by marble in
 [`docs/COMBINE_PIPELINES.md`](docs/COMBINE_PIPELINES.md).
@@ -81,9 +85,12 @@ through one `CombineLatest4`. Every pipeline is documented marble by marble in
   price stream.
 - **Coin detail** — live header, market stats and a Swift Charts price chart built from
   accumulated ticks, so it grows while you watch it.
-- **Portfolio** — holdings with continuously revalued totals, profit and loss, and an
-  allocation donut chart.
-- **Settings** — fiat currency (reformats every price live), tick interval, appearance.
+- **Portfolio** — a ledger of Buy / Sell / Transfer-in transactions (fee, currency, date,
+  note) valued with FIFO exactly as the server does: one row per coin, realised and
+  unrealised profit, a "Sold" section, and an allocation donut chart.
+- **Settings** — fiat currency (real ECB rates since 7A), tick interval, appearance, and
+  **Sign in to sync**: watchlist, portfolio and two settings follow your account, and
+  everything still works offline.
 
 ---
 
@@ -97,7 +104,8 @@ through one `CombineLatest4`. Every pipeline is documented marble by marble in
 | View state | Observation (`@Observable`, `@State`, `@Environment`) |
 | Streams | **Combine** — ticker, debounce, `combineLatest`, `scan` |
 | One-shot async | `async`/`await`, `Task` |
-| Persistence | SwiftData (`@Model`) |
+| Networking | `URLSession` (7A), tokens in the Keychain, one shared refresh |
+| Persistence | SwiftData (`@Model`), the source of truth for every screen |
 | Preferences | `@AppStorage` behind a settings store |
 | Charts | Swift Charts (detail + allocation); hand-drawn `Path` for sparklines |
 | DI | Protocol-based constructor injection, one composition root |
@@ -186,8 +194,21 @@ Requires Xcode 26 or later.
 open CryptoTracker.xcodeproj
 ```
 
-Pick any iOS 17+ simulator and run. There is no network call, no API key and no signing
-setup — the app is fully offline by design.
+Pick any iOS 17+ simulator and run. Since 7A the app talks to the CryptoTracker API
+(`cryptotracker-api`): start its Compose stack (`docker compose up`, nginx on port 8096).
+The simulator reaches it at `http://127.0.0.1:8096/v1/`, which is the default.
+
+To point the app elsewhere (a phone on your Wi-Fi, a deployed server), copy
+`Config/Local.xcconfig.example` to `Config/Local.xcconfig` (git-ignored) and set:
+
+```text
+CRYPTOTRACKER_API_BASE_URL = http:/$()/192.168.1.20:8096/v1/
+```
+
+(`/$()/` is how an `.xcconfig` writes `//`.) The value reaches the app through
+`Info.plist`; `APIConfiguration` reads it, and an environment variable of the same name
+overrides it for a test run. No account is needed for the market; "Sign in to sync" in
+Settings uses the API's demo account or one you create.
 
 From the command line:
 
@@ -199,7 +220,11 @@ xcodebuild build -scheme CryptoTracker -destination 'platform=iOS Simulator,name
 
 ## How the demo data works
 
-There is no backend. The data layer is shaped exactly as it would be against a real API,
+> **Since Phase 7A** the market comes from the API through `APIMarketService`, behind the
+> same `MarketService` protocol. `FakeMarketService` and its bundled seed remain for SwiftUI
+> previews and tests. The text below describes the six original phases.
+
+There was no backend. The data layer is shaped exactly as it would be against a real API,
 then backed by a fake:
 
 ```swift
@@ -236,8 +261,13 @@ separator) and it accepts any valid *prefix* (`"1,234.5 USD"` returns `1`, not `
 
 ## How local persistence works
 
-The watchlist and portfolio holdings live in **SwiftData**. Repositories expose domain
-structs, never `@Model` objects, so persistence stays an implementation detail.
+The watchlist, the transactions and the exchange rates live in **SwiftData**. Repositories
+expose domain structs, never `@Model` objects, so persistence stays an implementation detail.
+
+Since 7A every row also carries a **sync state**: a change is saved locally first (the
+screen updates at once, online or not), and `SyncEngine` sends it when it can, then pulls
+the account's copy. Holdings saved by an older build become `BUY` transactions at the first
+launch (`LegacyHoldingsMigration`).
 
 > **SwiftData → Core Data note.** SwiftData is a Swift-native layer over the same Core
 > Data stack. A `@Model` class maps to an `NSManagedObject` entity, `ModelContainer` to
@@ -260,11 +290,13 @@ structs, never `@Model` objects, so persistence stays an implementation detail.
 xcodebuild test -scheme CryptoTracker -destination 'platform=iOS Simulator,name=iPhone 17 Pro'
 ```
 
-**239 tests across 37 suites** today: navigation, formatting, seed decoding, mapping,
+**339 tests across 51 suites** today: navigation, formatting, seed decoding, mapping,
 service and repository behaviour, the market derivation, the Combine pipelines — ticker
 emissions, `scan` directions, debounce coalescing, whole-pipeline re-derivation — and
 SwiftData persistence against a fresh in-memory container per test, and the
-portfolio valuation arithmetic.
+portfolio valuation arithmetic. Phase 7A added the server's own 312 FIFO ledgers replayed
+digit for digit, the API's contract examples, the token refresh against a stubbed
+`URLProtocol`, and the sync engine against an in-memory fake server.
 
 No test waits on a real timer: `PriceTicker` takes an injectable tick publisher, so a
 `PassthroughSubject` plays the clock and the suite runs in under half a second. Every wait

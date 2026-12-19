@@ -5,6 +5,7 @@
 //  Created by BitFuse on 16/08/2026.
 //
 
+import Combine
 import Foundation
 import Testing
 @testable import CryptoTracker
@@ -12,6 +13,7 @@ import Testing
 /// The bundled seed is the app's only data source, so a broken key or a malformed number
 /// is a launch-time failure. These cases move that failure to build time.
 @Suite("Bundled seed")
+@MainActor
 struct SeedDecodingTests {
 
     private func decodeSeed() throws -> [CoinDTO] {
@@ -94,7 +96,7 @@ struct CoinMapperTests {
 
     @Test("A DTO maps onto the domain model")
     func mapsFields() throws {
-        let coin = try CoinMapper.coin(from: .fixture())
+        let coin = try CoinMapper.coin(from: CoinDTO.fixture())
 
         #expect(coin.id == "bitcoin")
         #expect(coin.symbol == "btc")
@@ -165,13 +167,15 @@ struct CoinMapperTests {
 }
 
 @Suite("Fake market service")
+@MainActor
 struct FakeMarketServiceTests {
 
     @Test("Serves the bundled seed")
     func servesSeed() async throws {
         let service = FakeMarketService(latency: .zero)
-        let coins = try await service.coins()
-        #expect(coins.count == 32)
+        let answer = try await service.coins()
+        #expect(answer.coins.count == 32)
+        #expect(answer.coins.allSatisfy { $0.quote != nil })
     }
 
     @Test("The error toggle fails the call")
@@ -195,24 +199,24 @@ struct FakeMarketServiceTests {
     @Test("The repository maps service output into domain models")
     @MainActor
     func repositoryMaps() async throws {
-        let repository = DefaultMarketRepository(service: StubMarketService(), ticker: PriceTicker())
+        let repository = DefaultMarketRepository(service: StubMarketService(), ticker: makeTicker())
         let seed = try await repository.loadSeed()
 
         #expect(seed.coins.count == 1)
         #expect(seed.coins.first?.name == "Bitcoin")
-        #expect(seed.quotes["bitcoin"]?.price == Decimal(string: "67240.50")!)
+        #expect(seed.quotes["bitcoin"]?.price == Decimal(string: "67240.5")!)
     }
 
     @Test("Loading seeds the live stream, so both halves start from the same prices")
     @MainActor
     func repositorySeedsTheTicker() async throws {
-        let ticker = PriceTicker()
+        let ticker = makeTicker()
         let repository = DefaultMarketRepository(service: StubMarketService(), ticker: ticker)
 
         #expect(ticker.snapshot.isEmpty)
         _ = try await repository.loadSeed()
 
-        #expect(ticker.snapshot["bitcoin"]?.price == Decimal(string: "67240.50")!)
+        #expect(ticker.snapshot["bitcoin"]?.price == Decimal(string: "67240.5")!)
     }
 
     @Test("A service failure propagates through the repository unchanged")
@@ -220,11 +224,17 @@ struct FakeMarketServiceTests {
     func repositoryPropagatesFailure() async {
         let repository = DefaultMarketRepository(
             service: StubMarketService(failure: .network),
-            ticker: PriceTicker()
+            ticker: makeTicker()
         )
 
         await #expect(throws: AppError.network) {
             try await repository.loadSeed()
         }
     }
+}
+
+/// A ticker that never polls (these tests are about the catalogue).
+@MainActor
+private func makeTicker() -> PriceTicker {
+    PriceTicker(fetch: { (0, [:]) }, tickPublisher: { _ in Empty().eraseToAnyPublisher() })
 }

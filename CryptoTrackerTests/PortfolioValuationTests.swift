@@ -11,7 +11,7 @@ import Testing
 
 /// The arithmetic a portfolio app cannot get wrong.
 ///
-/// All of it is pure — a position is a holding and a quote added together — so none of
+/// All of it is pure — a position is a coin's ledger and a quote added together — so none of
 /// these tests need a store, a stream or a clock.
 @Suite("Portfolio valuation")
 struct PortfolioValuationTests {
@@ -23,14 +23,17 @@ struct PortfolioValuationTests {
         currentPrice: Decimal,
         change24hPct: Double = 0
     ) -> PortfolioPosition {
+        // Phase 7A: a position carries its cost basis (from the FIFO replay); one purchase at `buyPrice` is
+        // the simplest ledger behind it.
         PortfolioPosition(
-            id: UUID(),
             coin: coin,
             amount: amount,
-            buyPrice: buyPrice,
+            costBasis: amount * buyPrice,
+            realized: 0,
             currentPrice: currentPrice,
             change24hPct: change24hPct,
-            direction: .flat
+            direction: .flat,
+            transactions: 1
         )
     }
 
@@ -200,8 +203,8 @@ struct PortfolioValuationTests {
 
     @Test("Slices are aggregated per coin, so one coin is one wedge")
     func slicesAggregateByCoin() {
-        // Two separate Bitcoin purchases are two rows the user entered — but a donut with
-        // two Bitcoin wedges reads as a bug.
+        // Since 7A rows are one per coin already; the grouping stays a guarantee, so two positions of one
+        // coin (a hand-built valuation) still draw one wedge.
         let bitcoin = Coin.fixture(id: "bitcoin", symbol: "btc", name: "Bitcoin", rank: 1)
         let valuation = PortfolioValuation(positions: [
             position(coin: bitcoin, amount: 1, buyPrice: 0, currentPrice: 300),
@@ -262,73 +265,86 @@ struct PortfolioDerivationTests {
         QuoteSnapshot.empty.advanced(to: TestMarket.quotes)
     }
 
-    @Test("Holdings are joined to their coin and its live price")
-    func joinsHoldings() throws {
-        let valuation = PortfolioViewModel.value(
-            coins: TestMarket.coins,
-            snapshot: snapshot,
-            holdings: [Holding(coinID: "bitcoin", amount: 2, buyPrice: 30_000)]
-        )
+    private func value(_ transactions: [Transaction], snapshot: QuoteSnapshot? = nil) -> PortfolioValuation {
+        PortfolioViewModel.value(coins: TestMarket.coins, snapshot: snapshot ?? self.snapshot, transactions: transactions)
+    }
+
+    @Test("A purchase is joined to its coin and its live price")
+    func joinsTransactions() throws {
+        let valuation = value([.fixture(coinID: "bitcoin", amount: 2, price: 30_000)])
 
         let position = try #require(valuation.positions.first)
         #expect(position.coin.name == "Bitcoin")
         #expect(position.currentPrice == Decimal(string: "67240.50")!)
         #expect(position.currentValue == Decimal(string: "134481.00")!)
+        #expect(position.costBasis == 60_000)
     }
 
-    @Test("No holdings means an empty valuation, not a zeroed one")
-    func noHoldings() {
-        let valuation = PortfolioViewModel.value(
-            coins: TestMarket.coins,
-            snapshot: snapshot,
-            holdings: []
-        )
-
-        #expect(valuation.isEmpty)
+    @Test("No transactions means an empty valuation, not a zeroed one")
+    func noTransactions() {
+        #expect(value([]).isEmpty)
     }
 
-    @Test("A holding whose coin is unknown is skipped, not valued at zero")
+    @Test("A coin the market doesn't list is skipped, not valued at zero")
     func unknownCoinIsSkipped() {
         // Counting it as worthless would understate the total silently, which is worse than
         // omitting it.
-        let valuation = PortfolioViewModel.value(
-            coins: TestMarket.coins,
-            snapshot: snapshot,
-            holdings: [
-                Holding(coinID: "bitcoin", amount: 1, buyPrice: 1),
-                Holding(coinID: "a-coin-that-left-the-seed", amount: 5, buyPrice: 1)
-            ]
-        )
+        let valuation = value([
+            .fixture(coinID: "bitcoin", amount: 1, price: 1),
+            .fixture(coinID: "a-coin-that-left-the-market", amount: 5, price: 1)
+        ])
 
         #expect(valuation.positions.count == 1)
         #expect(valuation.positions.first?.coin.id == "bitcoin")
     }
 
-    @Test("A holding with no quote yet is skipped")
+    @Test("A coin with no quote yet is skipped")
     func missingQuoteIsSkipped() {
-        let valuation = PortfolioViewModel.value(
-            coins: TestMarket.coins,
-            snapshot: QuoteSnapshot.empty,
-            holdings: [Holding(coinID: "bitcoin", amount: 1, buyPrice: 1)]
-        )
-
-        #expect(valuation.isEmpty)
+        #expect(value([.fixture(coinID: "bitcoin", amount: 1, price: 1)], snapshot: .empty).positions.isEmpty)
     }
 
-    @Test("Two holdings of the same coin stay two rows")
-    func duplicateCoinsStayDistinct() {
-        let valuation = PortfolioViewModel.value(
-            coins: TestMarket.coins,
-            snapshot: snapshot,
-            holdings: [
-                Holding(coinID: "bitcoin", amount: 1, buyPrice: 20_000),
-                Holding(coinID: "bitcoin", amount: 2, buyPrice: 60_000)
-            ]
-        )
+    @Test("Two purchases of the same coin are ONE row, costing both")
+    func purchasesOfOneCoinAreOneRow() throws {
+        let valuation = value([
+            .fixture(coinID: "bitcoin", amount: 1, price: 20_000, executedAt: Date(timeIntervalSince1970: 1)),
+            .fixture(coinID: "bitcoin", amount: 2, price: 60_000, executedAt: Date(timeIntervalSince1970: 2))
+        ])
 
-        #expect(valuation.positions.count == 2)
-        // …but one wedge.
-        #expect(valuation.allocationSlices().count == 1)
+        #expect(valuation.positions.count == 1)
+        let position = try #require(valuation.positions.first)
+        #expect(position.amount == 3)
+        #expect(position.costBasis == 140_000)
+        #expect(position.transactions == 2)
+    }
+
+    @Test("A partial sale leaves the newer lot and books the profit (FIFO)")
+    func partialSaleIsFifo() throws {
+        let valuation = value([
+            .fixture(coinID: "bitcoin", amount: 1, price: 30_000, executedAt: Date(timeIntervalSince1970: 1)),
+            .fixture(coinID: "bitcoin", amount: 1, price: 40_000, executedAt: Date(timeIntervalSince1970: 2)),
+            .fixture(coinID: "bitcoin", type: .sell, amount: Decimal(string: "1.5")!, price: 50_000, executedAt: Date(timeIntervalSince1970: 3))
+        ])
+
+        let position = try #require(valuation.positions.first)
+        #expect(position.amount == Decimal(string: "0.5")!)
+        // The 30,000 lot and half the 40,000 one were sold: cost 50,000, proceeds 75,000.
+        #expect(position.costBasis == 20_000)
+        #expect(position.realized == 25_000)
+        #expect(valuation.totalRealized == 25_000)
+    }
+
+    @Test("A coin sold completely moves to the closed list with its profit")
+    func soldOutIsClosed() throws {
+        let valuation = value([
+            .fixture(coinID: "solana", amount: 10, price: 100, executedAt: Date(timeIntervalSince1970: 1)),
+            .fixture(coinID: "solana", type: .sell, amount: 10, price: 150, fee: 5, executedAt: Date(timeIntervalSince1970: 2))
+        ])
+
+        #expect(valuation.positions.isEmpty)
+        let closed = try #require(valuation.closed.first)
+        #expect(closed.coin.id == "solana")
+        #expect(closed.realized == 495)
+        #expect(!valuation.isEmpty)
     }
 
     @Test("Direction from the scan reaches the position, for the row flash")
@@ -336,12 +352,57 @@ struct PortfolioDerivationTests {
         let moved = snapshot.advanced(to: [
             "bitcoin": Quote.fixture(coinID: "bitcoin", price: Decimal(string: "70000")!)
         ])
-        let valuation = PortfolioViewModel.value(
-            coins: TestMarket.coins,
-            snapshot: moved,
-            holdings: [Holding(coinID: "bitcoin", amount: 1, buyPrice: 1)]
-        )
+        let valuation = value([.fixture(coinID: "bitcoin", amount: 1, price: 1)], snapshot: moved)
 
         #expect(try #require(valuation.positions.first).direction == .up)
+    }
+
+    @Test("A euro purchase costs its euros, shown in euros, and is priced at today's rate")
+    func euroPurchaseInEuros() throws {
+        let rates = ExchangeRates(byDay: [
+            "2026-03-02": [.eur: Decimal(string: "0.8")!],
+            "2026-12-11": [.eur: Decimal(string: "0.9")!]
+        ])
+        let euros = DisplayCurrency.of(.eur, rates: rates)
+        let valuation = PortfolioViewModel.value(
+            coins: TestMarket.coins,
+            snapshot: snapshot,
+            transactions: [.fixture(coinID: "solana", amount: 10, price: 100, currency: .eur, usdRate: Decimal(string: "0.8")!, rateDay: "2026-03-02")],
+            rates: rates,
+            currency: euros
+        )
+
+        let position = try #require(valuation.positions.first)
+        #expect(position.costBasis == 1_000) // what was typed, not re-converted at today's rate
+        #expect(position.currentPrice == Decimal(string: "148.92")! * Decimal(string: "0.9")!)
+    }
+
+    @Test("Shown in dollars, a euro purchase costs its dollars ON ITS DAY")
+    func euroPurchaseInDollars() throws {
+        let valuation = PortfolioViewModel.value(
+            coins: TestMarket.coins,
+            snapshot: snapshot,
+            transactions: [.fixture(coinID: "solana", amount: 10, price: 80, currency: .eur, usdRate: Decimal(string: "0.8")!, rateDay: "2026-03-02")],
+            rates: .empty,
+            currency: .usd
+        )
+
+        // 800 EUR / 0.8 = 1,000 USD.
+        #expect(try #require(valuation.positions.first).costBasis == 1_000)
+        #expect(!valuation.hasMissingRates)
+    }
+
+    @Test("An unknown rate counts 1:1 and says so")
+    func missingRateIsFlagged() throws {
+        let valuation = PortfolioViewModel.value(
+            coins: TestMarket.coins,
+            snapshot: snapshot,
+            transactions: [.fixture(coinID: "solana", amount: 1, price: 100, currency: .gbp)],
+            rates: .empty,
+            currency: .usd
+        )
+
+        #expect(try #require(valuation.positions.first).costBasis == 100)
+        #expect(valuation.hasMissingRates)
     }
 }

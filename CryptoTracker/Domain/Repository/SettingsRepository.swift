@@ -25,4 +25,7 @@ protocol SettingsRepository: Sendable {
     func setCurrency(_ currency: Currency)
     func setTickInterval(_ interval: TickInterval)
     func setAppearance(_ appearance: AppearanceMode)
+
+    /// Phase 7A: the account's settings, from the sync. Nil leaves a field as it is.
+    func applyAccountSettings(currency: Currency?, appearance: AppearanceMode?)
 }

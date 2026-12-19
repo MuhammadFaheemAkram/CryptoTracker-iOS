@@ -94,7 +94,7 @@ struct CoinDetailView: View {
 
             VStack(spacing: Theme.Spacing.sm) {
                 FlashingPriceText(
-                    text: MoneyFormatter.price(detail.quote.price, code: model.currency.code),
+                    text: MoneyFormatter.price(model.currency.fromUSD(detail.quote.price), code: model.currency.code),
                     direction: detail.direction,
                     font: Theme.Typography.priceHero
                 )
@@ -108,10 +108,17 @@ struct CoinDetailView: View {
     // MARK: - Actions
 
     private func addToPortfolioButton(_ detail: CoinDetail) -> some View {
-        Button("Add to portfolio") {
-            router.present(.addHolding(coinID: detail.coin.id))
+        VStack(spacing: Theme.Spacing.sm) {
+            if let held = model.heldAmount {
+                Text("You hold " + MoneyFormatter.amount(held, symbol: detail.coin.symbol))
+                    .font(Theme.Typography.footnote)
+                    .foregroundStyle(Theme.Colors.textSecondary)
+            }
+            Button("Add transaction") {
+                router.present(.addTransaction(coinID: detail.coin.id, type: .buy))
+            }
+            .buttonStyle(.ct(.primary, fillsWidth: true))
         }
-        .buttonStyle(.ct(.primary, fillsWidth: true))
     }
 
     // MARK: - Chart
@@ -119,16 +126,21 @@ struct CoinDetailView: View {
     private func chart(_ detail: CoinDetail) -> some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.md) {
             HStack {
-                SectionHeader(model.range == .live ? "Live ticks" : "Last 7 days")
+                SectionHeader("Price")
                 Spacer()
-                Picker("Range", selection: $model.range) {
-                    ForEach(ChartRange.allCases) { range in
-                        Text(range.title).tag(range)
-                    }
+                if detail.quote.isStale {
+                    // The server says this price is older than its source allows: never shown as live.
+                    Label("As of " + detail.quote.updatedAt.formatted(date: .omitted, time: .shortened), systemImage: "clock")
+                        .font(Theme.Typography.caption)
+                        .foregroundStyle(Theme.Colors.textTertiary)
                 }
-                .pickerStyle(.segmented)
-                .frame(width: 130)
             }
+            Picker("Range", selection: $model.range) {
+                ForEach(ChartRange.allCases) { range in
+                    Text(range.title).tag(range)
+                }
+            }
+            .pickerStyle(.segmented)
 
             ZStack {
                 PriceChartView(
@@ -137,27 +149,28 @@ struct CoinDetailView: View {
                     // The live range spans a couple of minutes, so minute:second is both
                     // the useful precision and narrow enough not to clip at the chart's
                     // right edge — a full 12-hour time with AM/PM does not fit.
-                    axisFormat: model.range == .live
-                        ? .dateTime.minute().second()
-                        : .dateTime.month(.abbreviated).day(),
+                    axisFormat: model.range.axisFormat,
                     accessibilityDescription: chartDescription(detail)
                 )
-                .opacity(model.isCollectingTicks ? 0.25 : 1)
+                .opacity(model.isLoadingChart ? 0.25 : 1)
 
-                if model.isCollectingTicks {
+                if model.isLoadingChart {
+                    BrandSpinner(size: 26, lineWidth: 3)
+                } else if let error = model.chartError {
                     VStack(spacing: Theme.Spacing.sm) {
-                        BrandSpinner(size: 26, lineWidth: 3)
-                        Text("Collecting ticks…")
+                        Text(error.errorDescription ?? "Couldn't load the chart")
                             .font(Theme.Typography.caption)
                             .foregroundStyle(Theme.Colors.textSecondary)
+                        Button("Try again") { model.retryChart() }
+                            .font(Theme.Typography.callout)
                     }
                 }
             }
             .frame(height: 220)
 
             Text(model.range == .live
-                 ? "Built from the live stream since you opened this screen — a bounded buffer of the last \(detail.history.capacity) ticks."
-                 : "Seeded 7-day history from the bundled market data.")
+                 ? "The last hour minute by minute, then every price since you opened this screen."
+                 : "Closed buckets from the server, then the live price.")
                 .font(Theme.Typography.caption)
                 .foregroundStyle(Theme.Colors.textTertiary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -187,12 +200,12 @@ struct CoinDetailView: View {
             ) {
                 StatTile(
                     label: "Market cap",
-                    value: MoneyFormatter.compact(detail.coin.marketCap, code: model.currency.code),
+                    value: MoneyFormatter.compact(model.currency.fromUSD(detail.coin.marketCap), code: model.currency.code),
                     symbolName: "chart.pie.fill"
                 )
                 StatTile(
                     label: "24h volume",
-                    value: MoneyFormatter.compact(detail.coin.volume24h, code: model.currency.code),
+                    value: MoneyFormatter.compact(model.currency.fromUSD(detail.coin.volume24h), code: model.currency.code),
                     symbolName: "arrow.left.arrow.right"
                 )
                 StatTile(
@@ -202,7 +215,7 @@ struct CoinDetailView: View {
                 )
                 StatTile(
                     label: "All-time high",
-                    value: MoneyFormatter.price(detail.coin.allTimeHigh, code: model.currency.code),
+                    value: MoneyFormatter.price(model.currency.fromUSD(detail.coin.allTimeHigh), code: model.currency.code),
                     caption: athCaption(detail),
                     symbolName: "trophy.fill"
                 )

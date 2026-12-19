@@ -13,6 +13,67 @@ Ideas beyond the six phases are in [`docs/ROADMAP.md`](docs/ROADMAP.md#beyond-th
 
 ---
 
+## [1.1.0] — 2026-12-19 — Phase 7A: The real API (branch `feature/api-binding`)
+
+The app now runs on the CryptoTracker API: 339 tests in 51 suites.
+
+### Added
+
+**Networking and accounts**
+- `APIClient` (`URLSession`): JSON and form requests, one shared token refresh for any
+  number of requests failing at once, a refused refresh ending the session as "expired"
+  (the app remembers whose data it holds), server errors as one readable sentence with the
+  Retry-After wait, and no URL cache answering for the server
+- Tokens in the Keychain (`KeychainTokenStore`), the account in `UserDefaults`, an
+  installation id sent at login
+- `APIConfiguration`: the server URL from `Config/CryptoTracker.xcconfig`, overridable in
+  the git-ignored `Config/Local.xcconfig`
+- Sign in / Sign up sheet, and an Account section in Settings (status, Sync now, sign out with a confirmation that names unsent changes)
+
+**Market**
+- `APIMarketService` behind the existing `MarketService` protocol; the catalogue,
+  quotes, charts and exchange rates come from `/v1/market` and `/v1/fx`
+- `PriceTicker` polls `/v1/market/quotes` at the Settings interval behind the same
+  `CurrentValueSubject`; an older `seq` or an older quote is never applied
+- Coin Detail ranges from the server (Live, 1D, 7D, 1M, 1Y), a stale-price label, and
+  "You hold …" with Add transaction
+- Real currency conversion at ECB rates, falling back to dollars, and saying so, until a
+  rate is known
+
+**Portfolio**
+- A ledger of transactions (Buy / Sell / Transfer in; fee, currency, date, note) with an
+  editor that checks every server rule first, including "you held only … then"
+- `Ledger`: the server's FIFO replay, half-even, 18 places; one row per coin, realised and
+  unrealised profit, a Sold section, a coin's history screen
+- `LegacyHoldingsMigration`: existing holdings become USD purchases at the first launch
+
+**Sync**
+- Sync states on stars and transactions; `SyncEngine`: merge at the first sign-in, push
+  (stars at the end, drags as `move {afterCoinId}`, creates in replay order, deletes
+  reversed, settings per field), then pull; refusals undone with a message
+- Whose data is it: a first sign-in merges, the same person keeps unsent changes, someone
+  else starts clean
+
+**Tests**
+- 99 new tests and 12 suites rewritten or added (339 total, 51 suites): the server's 312
+  FIFO ledgers replayed on the phone, the API's contract examples, the refresh against a
+  stubbed `URLProtocol`, the sync engine and sign-in against an in-memory fake server
+
+### Changed
+- `PriceTicker` polls instead of simulating a random walk
+- The portfolio is per coin, from transactions, instead of one row per holding
+- Currency changes convert at real rates instead of relabelling dollar amounts
+
+### Removed
+- `Holding`, `HoldingEditorView(Model)` (replaced by `Transaction` and the transaction
+  editor); `HoldingRecord` stays only for the migration
+
+### Fixed
+- A sync requested in the instant a run was finishing could be lost (caught by a test)
+- Refusal messages ended with ".." (the server's sentence already has a full stop)
+
+---
+
 ## [1.0.0] — 2026-08-17 — Phase 6: Settings, Documentation and CI
 
 All six phases complete: 239 tests in 37 suites, running in about a second.

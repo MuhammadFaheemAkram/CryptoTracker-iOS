@@ -28,7 +28,7 @@ xcodebuild test -scheme CryptoTracker -destination 'platform=iOS Simulator,name=
 | `Market row derivation` | Join, filter and sort — including whitespace trimming, unquoted coins being dropped, scan directions reaching the rows, and rank tiebreaks across all four sort options |
 | `Market row rendering` | Currency reaches the formatted price; identity and direction survive rendering |
 | `Market view model` | Load success and failure, retry, live ticks re-deriving, search/sort/currency composing, and that a failed refresh keeps the live list |
-| `Price ticker` | Replay on subscribe, the walk, mean reversion, the price floor, baseline-derived 24h change, start/stop, interval changes |
+| `Price ticker` | (7A: a poller) replay on subscribe, a poll replacing prices, an older `seq` or older quote never applied, no republish without a change, a failed poll keeping prices, one poll per pulse and never two at once, start/stop/pause, interval changes |
 | `Quote snapshot (scan)` | First snapshot flat, directions per tick, a new coin flat, sub-cent moves counted |
 | `Observe quotes use case` | The raw stream arrives wrapped in scan-derived directions |
 | `Search debounce` | Rapid input coalesces to one derivation; separate bursts emit separately; a no-op edit is dropped |
@@ -37,22 +37,53 @@ xcodebuild test -scheme CryptoTracker -destination 'platform=iOS Simulator,name=
 | `Array reordering` | `onMove` semantics, including multi-selection and out-of-range offsets |
 | `Watchlist view model` | Starred coins appear priced from the stream, in the user's order; ticks update them; an unknown coin is dropped; reordering persists |
 | `Tick history` | Accumulation, bounded capacity, duplicate timestamps ignored, plottability |
-| `Weekly chart points` | The seeded series maps onto evenly spaced, increasing timestamps |
-| `Coin detail view model` | Loading and not-found, the buffer growing tick by tick and staying bounded, direction, range switching, and starring round-tripping through the store |
+| `Chart joining` | (7A) live points after the server's last bucket, never back in time |
+| `Coin detail view model` | Loading and not-found, the buffer growing and staying bounded, direction, each range loading the server's chart, a failed chart and retry, converted prices, what is held of the coin, and starring round-tripping |
 | `Portfolio valuation` | Value, cost, profit and percentage; zero cost basis; fractional precision; value-ordered positions; weighted 24h change; a coin down 100 %; allocation slices aggregating per coin and collapsing a tail |
-| `Portfolio derivation` | Holdings joined to coins and live prices; unknown coins and missing quotes skipped, not zeroed; duplicates stay two rows but one wedge |
-| `SwiftData portfolio` | CRUD, exact `Decimal` round-trip, unknown-id updates ignored, persistence across a reopen, and both models sharing one container |
-| `Portfolio use cases` | Non-positive amounts and negative prices rejected at the boundary; zero price accepted |
+| `Portfolio derivation` | (7A) one row per coin from its transactions, FIFO partial sales, sold-out coins in the closed list, euro purchases in euros and in dollars at their day's rate, a missing rate flagged |
+| `SwiftData portfolio` | (7A) the ledger store: exact fields, sync states through create/edit/delete, the pull keeping pending rows, only the person's changes asking for a sync, newest first |
+| `Holdings become transactions` | (7A) the migration: same id, USD, pending; idempotent; safe after a crash halfway |
+| `Portfolio use cases` | Non-positive amounts, negative prices and fees rejected; an airdrop accepted; an oversell and deleting a purchase a sale needs refused |
 | `Decimal input` | Locale separators, grouping, malformed input rejected rather than truncated, round-tripping |
-| `Holding editor` | Pre-filling, live validation, empty buy price as an airdrop, live price and preview, failed saves |
-| `Portfolio view model` | Ticks and edits both revaluing, ordering, allocation, and the header agreeing with its rows |
+| `Transaction validator` | (7A) every server rule on the phone: blanks only after a save attempt, numbers, a minute of clock slack, 500-character notes, selling more than held then, edits and deletes breaking a later sale |
+| `Transaction editor` | (7A) add and edit pre-fill, saving with the day's rate (or keeping the server's), an oversell keeping the sheet open, the live price in the form's currency, what is held, currencies with a known rate only |
+| `Portfolio view model` | Ticks and edits revaluing, ordering, allocation, the header agreeing with its rows, real conversion, the dollar fallback, the pending count |
+| `Ledger vectors (the server's FIFO)` | (7A) 312 ledgers made by the server's own `ledger.py`, replayed on the phone digit for digit (see below) |
+| `Exchange rates`, `Decimal arithmetic` | (7A) the server's factor rule, nearest earlier day, the fallback, half-even rounding, money text |
+| `API contract fixtures`, `API dates` | (7A) the API's own example answers decoded; what the phone sends (only changed settings, `note: null`, `afterCoinId: null`, exact money text) |
+| `API client` | (7A) refresh-and-retry, ONE shared refresh for three failing requests, a refused refresh ending the session, no refresh loop, no token = no request, headers and cache policy, server errors with Retry-After |
+| `Sync engine: …` | (7A) against `FakeAccountServer`: push order (stars, drags as `move`, creates in replay order, deletes reversed), refusals undone with a message, edits during an upload, paging, settings per field, the first-sign-in merge, temporary and session-end aborts, debouncing, overlapping syncs |
+| `Sign-in: whose data is it?`, `Sign-in screen` | (7A) merge for a first sign-in, a clean start for a different person, unsent changes kept for the same one, a failed who-am-I restoring the phone, sign-out; the form's rules and messages |
+| `Sign-out warning` | (7A) the confirmation names how many unsent changes would be lost |
 | `Settings store` | Defaults on a fresh install, round-tripping through `UserDefaults`, publishing on change, no-op writes suppressed, unrecognised stored values falling back |
 | `Settings view model` | Reads current on creation, writes through, and picks up a change made elsewhere |
 | `Appearance mapping` | System maps to no override |
 | `Tick interval` | Only paused has no schedule |
 | `Settings drive the app` | Currency reformats the market without a reload; the interval restarts the ticker; a paused market survives backgrounding; a stored currency is live on the first frame |
 
-**239 tests, 37 suites**, running in about a second.
+**339 tests, 51 suites** (Phase 6 ended at 239 in 37), running in about two seconds.
+
+### The server's FIFO, on the phone
+
+`Resources/ledger_vectors.json` was written by the API's `scripts/export_ledger_vectors.py`
+from the server's real `ledger.py`: 312 ledgers, hand-written ones for each rule and 300
+random ones. The phone must give the same amount, cost basis, realised profit and average
+cost, to 18 decimals, or the same "oversold" (which sale, how much was held).
+
+One difference is known and pinned: Swift's `Decimal` keeps 38 significant digits, the
+server 80. When money runs into the billions *with* 18 decimals, an intermediate product
+needs more than 38 digits, and the 18th decimal ends one unit off. That happens in exactly 3
+of the 312 cases; the test allows exactly that, in exactly those cases, and fails on
+anything else. Screens show 2 decimals, so nobody can see it.
+
+### Two bugs the 7A suites caught
+
+- **A sync asked for in the instant a run was finishing was lost.** The run loop checked
+  "was another sync requested?" and only later, after `await run.value` returned, cleared
+  `currentRun`. A request landing in between set a flag nobody read. Now the run clears
+  `currentRun` itself, in the same main-actor step as its last check.
+- **"wasn't saved: That sells more than you held.."** The engine added a full stop after
+  the server's sentence, which already has one. `SyncEngine.reason` strips it.
 
 ### Two bugs these suites caught before the app ran
 

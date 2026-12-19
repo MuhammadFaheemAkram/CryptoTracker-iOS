@@ -18,7 +18,7 @@ import Foundation
 extension CoinRowModel {
     init(
         _ marketCoin: MarketCoin,
-        currency: Currency,
+        currency: DisplayCurrency,
         locale: Locale = .autoupdatingCurrent
     ) {
         self.init(
@@ -26,8 +26,9 @@ extension CoinRowModel {
             rank: marketCoin.coin.rank,
             symbol: marketCoin.coin.symbol.uppercased(),
             name: marketCoin.coin.name,
+            // Phase 7A: really converted (price × today's rate), not a dollar figure with another symbol.
             priceText: MoneyFormatter.price(
-                marketCoin.quote.price,
+                currency.fromUSD(marketCoin.quote.price),
                 code: currency.code,
                 locale: locale
             ),

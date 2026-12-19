@@ -41,7 +41,7 @@ enum WatchlistState: Equatable {
 @Observable
 final class WatchlistViewModel {
     private(set) var state: WatchlistState = .empty
-    private(set) var currency: Currency
+    private(set) var currency: DisplayCurrency
 
     /// A failed write, surfaced as a transient alert.
     var actionError: AppError?
@@ -49,7 +49,7 @@ final class WatchlistViewModel {
     private let observeCoins: ObserveCoinsUseCase
     private let observeQuotes: ObserveQuotesUseCase
     private let observeWatchlist: ObserveWatchlistUseCase
-    private let observeSettings: ObserveSettingsUseCase
+    private let observeCurrency: ObserveDisplayCurrencyUseCase
     private let removeFromWatchlist: RemoveFromWatchlistUseCase
     private let reorderWatchlist: ReorderWatchlistUseCase
     private let scheduler: DispatchQueue
@@ -60,7 +60,7 @@ final class WatchlistViewModel {
         observeCoins: ObserveCoinsUseCase,
         observeQuotes: ObserveQuotesUseCase,
         observeWatchlist: ObserveWatchlistUseCase,
-        observeSettings: ObserveSettingsUseCase,
+        observeCurrency: ObserveDisplayCurrencyUseCase,
         removeFromWatchlist: RemoveFromWatchlistUseCase,
         reorderWatchlist: ReorderWatchlistUseCase,
         scheduler: DispatchQueue = .main
@@ -68,10 +68,10 @@ final class WatchlistViewModel {
         self.observeCoins = observeCoins
         self.observeQuotes = observeQuotes
         self.observeWatchlist = observeWatchlist
-        self.observeSettings = observeSettings
+        self.observeCurrency = observeCurrency
         self.removeFromWatchlist = removeFromWatchlist
         self.reorderWatchlist = reorderWatchlist
-        self.currency = observeSettings.current.currency
+        self.currency = observeCurrency.current
         self.scheduler = scheduler
         bind()
     }
@@ -112,9 +112,9 @@ final class WatchlistViewModel {
             observeCoins.execute(),
             observeQuotes.execute(),
             observeWatchlist.execute(),
-            observeSettings.currency()
+            observeCurrency.execute()
         )
-        .map { coins, snapshot, watchlist, currency -> (WatchlistState, Currency) in
+        .map { coins, snapshot, watchlist, currency -> (WatchlistState, DisplayCurrency) in
             let rows = Self.buildRows(coins: coins, snapshot: snapshot, watchlist: watchlist)
             let state: WatchlistState = rows.isEmpty
                 ? .empty

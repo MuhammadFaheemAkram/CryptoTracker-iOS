@@ -177,6 +177,15 @@ final class StubMarketRepository: MarketRepository {
         self.interval = interval
     }
 
+    // Phase 7A: charts.
+    var chartResult: Result<[PricePoint], AppError> = .success([])
+    private(set) var chartRequests: [ChartRange] = []
+
+    func loadChart(coinID: String, range: ChartRange) async throws -> [PricePoint] {
+        chartRequests.append(range)
+        return try chartResult.get()
+    }
+
     /// Pushes a snapshot into the stream, exactly as a tick would.
     func emit(_ quotes: [String: Quote]) {
         subject.send(quotes)
@@ -196,15 +205,120 @@ final class StubMarketRepository: MarketRepository {
     }
 }
 
-/// A `MarketService` backed by in-memory DTOs.
-struct StubMarketService: MarketService {
-    var dtos: [CoinDTO] = [.fixture()]
+/// A `MarketService` backed by in-memory DTOs (Phase 7A: the API's shapes).
+@MainActor
+final class StubMarketService: MarketService {
+    var coinDTOs: [MarketCoinDTO]
+    var quoteDTOs: [QuoteDTO] = []
+    var seq: Int64 = 1
+    var rates: [String: String] = ["USD": "1", "EUR": "0.9", "GBP": "0.8", "JPY": "150"]
+    var ratesDate = "2026-12-11"
     var failure: AppError?
+    private(set) var fxRequests: [String?] = []
 
-    func coins() async throws -> [CoinDTO] {
-        if let failure { throw failure }
-        return dtos
+    init(coins: [MarketCoinDTO] = [.fixture()], failure: AppError? = nil) {
+        self.coinDTOs = coins
+        self.failure = failure
     }
+
+    func coins() async throws -> MarketCoinsDTO {
+        if let failure { throw failure }
+        return MarketCoinsDTO(currency: "USD", coins: coinDTOs)
+    }
+
+    func quotes() async throws -> MarketQuotesDTO {
+        if let failure { throw failure }
+        return MarketQuotesDTO(currency: "USD", seq: seq, quotes: quoteDTOs)
+    }
+
+    func chart(coinID: String, range: ChartRange) async throws -> ChartDTO {
+        if let failure { throw failure }
+        return ChartDTO(coinId: coinID, currency: "USD", range: range.apiValue, resolution: nil, nextUpdateAt: nil, points: [])
+    }
+
+    func fx(date: String?) async throws -> FxRatesDTO {
+        fxRequests.append(date)
+        if let failure { throw failure }
+        return FxRatesDTO(base: "USD", date: date ?? ratesDate, rates: rates, stale: false)
+    }
+}
+
+extension MarketCoinDTO {
+    static func fixture(
+        id: String = "bitcoin",
+        symbol: String = "BTC",
+        name: String = "Bitcoin",
+        rank: Int? = 1,
+        price: String? = "67240.5",
+        change: Double = 2.41,
+        updatedAt: String = "2026-12-13T12:00:30.000Z",
+        totalSupply: String? = "21000000"
+    ) -> MarketCoinDTO {
+        MarketCoinDTO(
+            id: id, symbol: symbol, name: name, rank: rank,
+            marketCap: "1324500000000", volume24h: "42180000000", circulatingSupply: "19710000",
+            totalSupply: totalSupply, allTimeHigh: "73750.07", sparkline7d: [1, 2, 3],
+            quote: price.map { QuoteDTO(coinId: nil, price: $0, change24hPct: change, source: "coinbase", updatedAt: updatedAt, stale: false) }
+        )
+    }
+}
+
+// MARK: - Phase 7A: ledger and money
+
+extension Transaction {
+    /// A purchase by default; each test overrides what it's about.
+    static func fixture(
+        id: UUID = UUID(),
+        coinID: String = "bitcoin",
+        type: TransactionType = .buy,
+        amount: Decimal = 1,
+        price: Decimal = 100,
+        fee: Decimal = 0,
+        currency: Currency = .usd,
+        executedAt: Date = Date(timeIntervalSince1970: 1_700_000_000),
+        note: String? = nil,
+        usdRate: Decimal? = nil,
+        rateDay: String? = nil,
+        isPending: Bool = false
+    ) -> Transaction {
+        Transaction(
+            id: id, coinID: coinID, type: type, amount: amount, price: price, fee: fee, currency: currency,
+            executedAt: executedAt, note: note, usdRate: usdRate, rateDay: rateDay, isPending: isPending
+        )
+    }
+}
+
+/// Exchange rates held in memory and set by hand.
+@MainActor
+final class StubFxRepository: FxRepository {
+    private let subject: CurrentValueSubject<ExchangeRates, Never>
+    private(set) var ensuredDays: [Set<String>] = []
+    private(set) var refreshCount = 0
+
+    init(_ rates: ExchangeRates = .empty) {
+        subject = CurrentValueSubject(rates)
+    }
+
+    /// Today's rates, as one day.
+    convenience init(today: [Currency: Decimal], day: String = "2026-12-11") {
+        self.init(ExchangeRates(byDay: [day: today]))
+    }
+
+    var rates: AnyPublisher<ExchangeRates, Never> { subject.eraseToAnyPublisher() }
+    var current: ExchangeRates { subject.value }
+
+    func set(_ rates: ExchangeRates) { subject.send(rates) }
+    func refreshLatest() async { refreshCount += 1 }
+    func ensureDays(_ days: Set<String>) async { ensuredDays.append(days) }
+}
+
+/// The display-currency use case over a settings store and hand-set rates.
+@MainActor
+func makeCurrencyUseCase(
+    settings: SettingsRepository,
+    fx: FxRepository = StubFxRepository(today: [.eur: Decimal(string: "0.9")!, .gbp: Decimal(string: "0.8")!, .jpy: 150])
+) -> ObserveDisplayCurrencyUseCase {
+    ObserveDisplayCurrencyUseCase(settings: settings, fx: fx)
 }
 
 // MARK: - Settings

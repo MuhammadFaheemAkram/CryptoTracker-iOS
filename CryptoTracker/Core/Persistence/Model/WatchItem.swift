@@ -35,9 +35,24 @@ final class WatchItem {
     /// Position in the user's own ordering, maintained by drag-to-reorder.
     var sortIndex: Int
 
-    init(coinID: String, addedAt: Date = .now, sortIndex: Int = 0) {
+    /// Phase 7A: `SyncState`'s raw value. Defaults to "pendingAdd" so a star saved before 7A (when the
+    /// property didn't exist) counts as not yet on any account, which is what it is. A default value is
+    /// also what lets SwiftData add the column to an existing store by itself (a lightweight migration).
+    var syncStateRaw: String = SyncState.pendingAdd.rawValue
+
+    /// Phase 7A: when the person last dragged this coin, nil when the server already has its place. The
+    /// sync sends a drag as "now after <the coin before it>", read from the order at that moment.
+    var movedAt: Date?
+
+    var syncState: SyncState {
+        get { SyncState(rawValue: syncStateRaw) ?? .pendingAdd }
+        set { syncStateRaw = newValue.rawValue }
+    }
+
+    init(coinID: String, addedAt: Date = .now, sortIndex: Int = 0, syncState: SyncState = .pendingAdd) {
         self.coinID = coinID
         self.addedAt = addedAt
         self.sortIndex = sortIndex
+        self.syncStateRaw = syncState.rawValue
     }
 }

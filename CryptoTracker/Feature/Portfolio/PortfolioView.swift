@@ -7,7 +7,7 @@
 
 import SwiftUI
 
-/// Holdings, valued continuously.
+/// Holdings, valued continuously (Phase 7A: one row per coin, from the ledger).
 ///
 /// Everything on this screen — the header total, every row's value and P/L, every wedge of
 /// the donut — comes out of one `PortfolioValuation`. There is no arithmetic in this file
@@ -26,26 +26,14 @@ struct PortfolioView: View {
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
-                        router.present(.addHolding(coinID: nil))
+                        router.present(.addTransaction(coinID: nil, type: .buy))
                     } label: {
                         Image(systemName: "plus")
                     }
-                    .accessibilityLabel("Add a holding")
+                    .accessibilityLabel("Add a transaction")
                 }
             }
             .screenBackground()
-            .alert(
-                "Couldn't update your portfolio",
-                isPresented: Binding(
-                    get: { model.actionError != nil },
-                    set: { if !$0 { model.dismissError() } }
-                ),
-                presenting: model.actionError
-            ) { _ in
-                Button("OK", role: .cancel) { model.dismissError() }
-            } message: { error in
-                Text(error.recoverySuggestion ?? "Try again in a moment.")
-            }
     }
 
     @ViewBuilder
@@ -54,11 +42,11 @@ struct PortfolioView: View {
         case .empty:
             EmptyStateView(
                 symbolName: "chart.pie",
-                title: "No holdings yet",
-                message: "Add what you hold and CryptoTracker values it continuously — total, "
-                    + "profit and loss, all moving with the market.",
-                actionTitle: "Add a holding",
-                action: { router.present(.addHolding(coinID: nil)) }
+                title: "No transactions yet",
+                message: "Add what you bought, sold or received and CryptoTracker values it "
+                    + "continuously — total, profit and loss, all moving with the market.",
+                actionTitle: "Add a transaction",
+                action: { router.present(.addTransaction(coinID: nil, type: .buy)) }
             )
             .frame(maxHeight: .infinity)
 
@@ -96,7 +84,7 @@ struct PortfolioView: View {
             Section {
                 ForEach(valuation.positions) { position in
                     Button {
-                        router.present(.editHolding(id: position.id))
+                        router.push(.coinHistory(id: position.coin.id), in: .portfolio)
                     } label: {
                         PositionRow(
                             position: position,
@@ -107,24 +95,46 @@ struct PortfolioView: View {
                     .buttonStyle(.plain)
                     .listRowBackground(Color.clear)
                     .listRowSeparatorTint(Theme.Colors.separator)
-                    .swipeActions(edge: .trailing) {
-                        Button(role: .destructive) {
-                            model.remove(id: position.id)
-                        } label: {
-                            Label("Delete", systemImage: "trash")
-                        }
-                    }
                 }
-                .onDelete { model.remove(atOffsets: $0) }
             } header: {
                 SectionHeader("Holdings")
                     .textCase(nil)
             } footer: {
-                Text("\(valuation.positions.count) holdings · revalued on every tick")
-                    .font(Theme.Typography.caption)
-                    .foregroundStyle(Theme.Colors.textTertiary)
-                    .frame(maxWidth: .infinity, alignment: .center)
-                    .padding(.top, Theme.Spacing.md)
+                VStack(spacing: Theme.Spacing.xs) {
+                    Text("\(valuation.positions.count) holdings · revalued on every tick")
+                    if model.pendingCount > 0 {
+                        // Saved on this phone; the sync sends them when someone is signed in.
+                        Label("\(model.pendingCount) not synced yet", systemImage: "icloud.slash")
+                    }
+                    if valuation.hasMissingRates {
+                        Text("Some costs use an estimated exchange rate.")
+                    }
+                    if valuation.currency.isFallback {
+                        Text("Shown in US dollars until today's exchange rates load.")
+                    }
+                }
+                .font(Theme.Typography.caption)
+                .foregroundStyle(Theme.Colors.textTertiary)
+                .frame(maxWidth: .infinity, alignment: .center)
+                .padding(.top, Theme.Spacing.md)
+            }
+
+            if !valuation.closed.isEmpty {
+                Section {
+                    ForEach(valuation.closed) { closed in
+                        Button {
+                            router.push(.coinHistory(id: closed.coin.id), in: .portfolio)
+                        } label: {
+                            ClosedRow(closed: closed, currency: model.currency)
+                        }
+                        .buttonStyle(.plain)
+                        .listRowBackground(Color.clear)
+                        .listRowSeparatorTint(Theme.Colors.separator)
+                    }
+                } header: {
+                    SectionHeader("Sold")
+                        .textCase(nil)
+                }
             }
         }
         .listStyle(.plain)
@@ -137,7 +147,7 @@ struct PortfolioView: View {
 /// Total value, profit and loss, and the day's move.
 private struct PortfolioSummaryCard: View {
     let valuation: PortfolioValuation
-    let currency: Currency
+    let currency: DisplayCurrency
 
     private var profitDirection: PriceDirection {
         .from(percentChange: PercentFormatter.rounded(valuation.totalProfitPct))
@@ -162,6 +172,17 @@ private struct PortfolioSummaryCard: View {
                     value: PercentFormatter.signed(valuation.change24hPct),
                     detail: MoneyFormatter.compact(valuation.totalCost, code: currency.code) + " invested"
                 )
+                if valuation.totalRealized != 0 {
+                    Divider()
+                        .frame(height: 30)
+                        .overlay(.white.opacity(0.25))
+                    // Phase 7A: profit already made by selling. History, so it doesn't move with the market.
+                    figure(
+                        label: "Realised",
+                        value: MoneyFormatter.signed(valuation.totalRealized, code: currency.code),
+                        detail: "from sales"
+                    )
+                }
             }
             .padding(.top, Theme.Spacing.xs)
         }
@@ -201,7 +222,7 @@ private struct PortfolioSummaryCard: View {
 
 private struct AllocationCard: View {
     let valuation: PortfolioValuation
-    let currency: Currency
+    let currency: DisplayCurrency
 
     private var slices: [AllocationSlice] { valuation.allocationSlices() }
 
@@ -226,7 +247,7 @@ private struct AllocationCard: View {
 
 private struct PositionRow: View {
     let position: PortfolioPosition
-    let currency: Currency
+    let currency: DisplayCurrency
     let totalValue: Decimal
 
     private var profitDirection: PriceDirection {
@@ -282,6 +303,45 @@ private struct PositionRow: View {
             + "worth \(MoneyFormatter.price(position.currentValue, code: currency.code)), "
             + "profit \(MoneyFormatter.signed(position.profit, code: currency.code))"
         )
+    }
+}
+
+// MARK: - Closed row
+
+/// A coin sold completely: what selling it made.
+private struct ClosedRow: View {
+    let closed: ClosedPosition
+    let currency: DisplayCurrency
+
+    private var direction: PriceDirection {
+        closed.realized > 0 ? .up : (closed.realized < 0 ? .down : .flat)
+    }
+
+    var body: some View {
+        HStack(spacing: Theme.Spacing.sm) {
+            CoinGlyph(symbol: closed.coin.symbol, seed: closed.coin.id)
+                .padding(.trailing, Theme.Spacing.xs)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(closed.coin.symbol.uppercased())
+                    .font(Theme.Typography.headline)
+                    .foregroundStyle(Theme.Colors.textPrimary)
+                Text("\(closed.transactions) transactions · all sold")
+                    .font(Theme.Typography.caption)
+                    .foregroundStyle(Theme.Colors.textSecondary)
+            }
+            Spacer()
+            VStack(alignment: .trailing, spacing: 1) {
+                Text(MoneyFormatter.signed(closed.realized, code: currency.code))
+                    .font(Theme.Typography.priceSmall)
+                    .foregroundStyle(direction.tint)
+                Text("realised")
+                    .font(Theme.Typography.caption2)
+                    .foregroundStyle(Theme.Colors.textTertiary)
+            }
+        }
+        .padding(.vertical, Theme.Spacing.sm)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
     }
 }
 

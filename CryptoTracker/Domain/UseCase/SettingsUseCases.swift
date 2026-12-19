@@ -39,13 +39,18 @@ struct ObserveSettingsUseCase {
 @MainActor
 struct UpdateCurrencyUseCase {
     private let repository: SettingsRepository
+    /// Phase 7A: told when the value really changed, so the sync sends it to the account.
+    private let onChange: (AccountSettingField) -> Void
 
-    init(repository: SettingsRepository) {
+    init(repository: SettingsRepository, onChange: @escaping (AccountSettingField) -> Void = { _ in }) {
         self.repository = repository
+        self.onChange = onChange
     }
 
     func execute(_ currency: Currency) {
+        guard repository.current.currency != currency else { return }
         repository.setCurrency(currency)
+        onChange(.currency)
     }
 }
 
@@ -67,12 +72,17 @@ struct UpdateIntervalUseCase {
 @MainActor
 struct UpdateThemeUseCase {
     private let repository: SettingsRepository
+    /// Phase 7A: told when the value really changed, so the sync sends it to the account.
+    private let onChange: (AccountSettingField) -> Void
 
-    init(repository: SettingsRepository) {
+    init(repository: SettingsRepository, onChange: @escaping (AccountSettingField) -> Void = { _ in }) {
         self.repository = repository
+        self.onChange = onChange
     }
 
     func execute(_ appearance: AppearanceMode) {
+        guard repository.current.appearance != appearance else { return }
         repository.setAppearance(appearance)
+        onChange(.appearance)
     }
 }

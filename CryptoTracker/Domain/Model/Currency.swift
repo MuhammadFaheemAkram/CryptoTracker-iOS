@@ -23,6 +23,11 @@ enum Currency: String, CaseIterable, Identifiable, Sendable {
     /// ISO 4217 code handed to the currency format style.
     var code: String { rawValue.uppercased() }
 
+    /// Phase 7A: the API's code ("EUR") back to a case; nil for one this app doesn't offer.
+    static func from(code: String) -> Currency? {
+        Currency(rawValue: code.lowercased())
+    }
+
     var displayName: String {
         switch self {
         case .usd: "US Dollar"

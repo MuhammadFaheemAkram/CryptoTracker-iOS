@@ -8,36 +8,28 @@
 import Combine
 import Foundation
 
-/// The simulated market — the single source of live truth in the app.
+/// The live market: real prices from the CryptoTracker API, fetched at the person's tick interval.
 ///
-/// Everything that moves derives from this one publisher: the market list, the flashing
-/// price cells, the coin-detail chart and the portfolio valuation. There is no second
-/// place where a price can change.
+/// Until Phase 7A this class *invented* prices (a random walk around the seed). Now it asks the server:
+/// every tick is one `GET /v1/market/quotes`, and the answer replaces the snapshot. Everything above it (the
+/// direction flashes, the portfolio's revaluation, the detail chart's live buffer) is unchanged, because it
+/// only ever saw "a dictionary of quotes, published on a pulse".
 ///
-/// ### Why a `CurrentValueSubject`
+/// ### Why polling, when the server has a WebSocket
+/// A deliberate step, the same as on Android: 7A connects the app to the API with the fewest moving parts,
+/// and 7B replaces this poll with the stream (`URLSessionWebSocketTask`). At 1 / 2 / 5 s for 32 coins the
+/// poll is a few hundred bytes a tick; the stream wins on latency and on battery, not on correctness.
 ///
-/// A late subscriber must not have to wait up to five seconds for its first price. A
-/// `CurrentValueSubject` replays its current value on subscription, so any screen that
-/// appears mid-session renders immediately and then keeps up. A `PassthroughSubject` would
-/// give it an empty list until the next tick.
-///
-/// ### Why `@MainActor`
-///
-/// Combine predates `Sendable`: `CurrentValueSubject` and `AnyPublisher` carry no
-/// concurrency annotations, so a nonisolated ticker would need `@unchecked Sendable` and a
-/// lock. Isolating the whole stream to the main actor is both simpler and honest — this
-/// publisher exists to drive UI at a one-to-five second cadence over a few dozen coins,
-/// which is nothing. The expensive work (decoding, mapping) stays nonisolated behind
-/// `MarketService`.
+/// ### Never backwards
+/// Two polls can overlap on a slow network, and the older answer can arrive second. Each answer carries the
+/// server's `seq`, which only grows: an answer with a smaller `seq` than the last one applied is dropped. And
+/// per coin, a quote older (`updatedAt`) than the one held is ignored, so the catalogue's opening prices can't
+/// overwrite a newer polled one either.
 @MainActor
 final class PriceTicker {
 
-    /// The fractional change applied to one coin on one tick — `0.004` means +0.4 %.
-    ///
-    /// Injected rather than calling `Double.random` inline so tests can make the market
-    /// move in a known direction instead of asserting on chance. It receives the coin's
-    /// current quote so the default implementation can scale volatility per coin.
-    typealias DriftGenerator = @MainActor (_ coinID: String, _ quote: Quote) -> Double
+    /// One poll: the server's sequence number and its quotes by coin.
+    typealias QuoteFetcher = @MainActor () async throws -> (seq: Int64, quotes: [String: Quote])
 
     /// Produces the pulse that drives ticks. Injected so tests advance time by hand rather
     /// than by sleeping.
@@ -47,66 +39,41 @@ final class PriceTicker {
 
     private let subject: CurrentValueSubject<[String: Quote], Never>
 
-    /// The live market. Replays the current snapshot on subscribe, then emits on each tick.
+    /// The live market. Replays the current snapshot on subscribe, then emits on each successful poll.
     var quotes: AnyPublisher<[String: Quote], Never> { subject.eraseToAnyPublisher() }
 
     /// The latest snapshot, for callers that need a value rather than a stream.
     var snapshot: [String: Quote] { subject.value }
 
-    // MARK: - Simulation state
+    // MARK: - State
 
-    /// The price each coin was seeded at. The random walk is pulled gently back toward it,
-    /// so a long session drifts around a plausible number instead of wandering to zero.
-    private var anchors: [String: Decimal] = [:]
-
-    /// The price implied 24 hours ago, derived once from the seed's own 24h change.
-    ///
-    /// The 24h percentage is recomputed against this on every tick rather than accumulated.
-    /// Adding each tick's drift to the running total looks right for a minute and then
-    /// reports Bitcoin up 300 % — the error compounds because a percentage of a changing
-    /// base is not additive.
-    private var baselines: [String: Decimal] = [:]
-
-    private var timer: AnyCancellable?
-    private let drift: DriftGenerator
+    private let fetch: QuoteFetcher
     private let makeTickPublisher: TickPublisherFactory
-    private let reversionStrength: Double
-    private let minimumPrice: Decimal
+    private var timer: AnyCancellable?
+    /// The poll on its way, if any. A tick while one is in flight is skipped: on a slow network the
+    /// requests would otherwise pile up behind each other.
+    private var inFlight: Task<Void, Never>?
+    /// The highest `seq` applied so far.
+    private var lastSeq: Int64 = .min
 
     private(set) var interval: TickInterval
     private(set) var isRunning = false
+    /// The last poll failed (offline, server down). Cleared by the next success. The screens keep showing
+    /// the last prices; each quote's own `isStale` says when they're too old to call live.
+    private(set) var lastError: AppError?
 
     // MARK: - Init
 
     init(
         seed: [String: Quote] = [:],
         interval: TickInterval = .standard,
-        maximumDrift: Double = 0.005,
-        reversionStrength: Double = 0.04,
-        minimumPrice: Decimal = Decimal(string: "0.0001")!,
-        drift: DriftGenerator? = nil,
+        fetch: @escaping QuoteFetcher,
         tickPublisher: @escaping TickPublisherFactory = PriceTicker.timerTickPublisher
     ) {
         self.subject = CurrentValueSubject(seed)
         self.interval = interval
-        self.reversionStrength = reversionStrength
-        self.minimumPrice = minimumPrice
-        self.drift = drift ?? PriceTicker.randomDrift(maximum: maximumDrift)
+        self.fetch = fetch
         self.makeTickPublisher = tickPublisher
-        applySeed(seed)
-    }
-
-    /// The shipping random walk.
-    ///
-    /// Volatility follows each coin's own 24h move rather than being one figure for the
-    /// whole market. A stablecoin that shifted 0.01 % in a day must not swing half a
-    /// percent every two seconds — a market where USDT visibly wobbles reads as broken to
-    /// anyone who knows what a stablecoin is.
-    static func randomDrift(maximum: Double) -> DriftGenerator {
-        { _, quote in
-            let volatility = min(max(abs(quote.change24hPct) / 3, 0.05), 1.5)
-            return Double.random(in: -maximum...maximum) * volatility
-        }
     }
 
     /// The real pulse: a run-loop timer in `.common` mode, so ticks keep arriving while
@@ -120,20 +87,10 @@ final class PriceTicker {
 
     // MARK: - Seeding
 
-    /// Replaces the market with a freshly loaded seed and publishes it immediately.
+    /// The catalogue's own prices (`GET /market/coins`): they start the screens at once, before the first
+    /// poll. Merged, never newer-over-older (see "Never backwards").
     func seed(_ quotes: [String: Quote]) {
-        applySeed(quotes)
-        subject.send(quotes)
-    }
-
-    private func applySeed(_ quotes: [String: Quote]) {
-        anchors = quotes.mapValues(\.price)
-        baselines = quotes.compactMapValues { quote in
-            // price = baseline × (1 + change/100)  ⟹  baseline = price ÷ (1 + change/100)
-            let factor = 1 + quote.change24hPct / 100
-            guard factor > 0 else { return quote.price }
-            return quote.price / Decimal(factor)
-        }
+        subject.send(Self.merge(subject.value, with: quotes))
     }
 
     // MARK: - Lifecycle
@@ -148,67 +105,68 @@ final class PriceTicker {
         }
     }
 
-    /// Starts (or restarts) the market at the current interval. A paused interval stops it.
+    /// Starts (or restarts) polling at the current interval, with one poll right away: coming back to the app
+    /// shows today's prices at once, not after the first interval. A paused interval stops it.
     func start() {
         guard let seconds = interval.seconds else {
             stop()
             return
         }
-
         timer = makeTickPublisher(seconds)
             .sink { [weak self] _ in self?.tick() }
         isRunning = true
+        tick()
     }
 
     func stop() {
         timer?.cancel()
         timer = nil
+        inFlight?.cancel()
+        inFlight = nil
         isRunning = false
     }
 
-    // MARK: - Simulation
+    // MARK: - Polling
 
-    /// Advances the market by one step. Internal rather than private so tests can drive it
-    /// directly, without a timer or a clock.
+    /// One pulse: starts a poll unless one is already on its way.
     func tick() {
-        let current = subject.value
-        guard !current.isEmpty else { return }
-
-        var next: [String: Quote] = [:]
-        next.reserveCapacity(current.count)
-        let now = Date.now
-
-        for (id, quote) in current {
-            let price = nextPrice(for: id, from: quote)
-            next[id] = Quote(
-                coinID: id,
-                price: price,
-                change24hPct: change24h(for: id, price: price, fallback: quote.change24hPct),
-                updatedAt: now
-            )
+        guard inFlight == nil else { return }
+        inFlight = Task { [weak self] in
+            await self?.refresh()
+            self?.inFlight = nil
         }
-
-        subject.send(next)
     }
 
-    private func nextPrice(for coinID: String, from quote: Quote) -> Decimal {
-        let price = quote.price
-        var change = drift(coinID, quote)
-
-        // Gentle mean reversion toward the seeded price. Without it a pure random walk
-        // has unbounded variance, and a session left running overnight shows coins at
-        // absurd prices.
-        if let anchor = anchors[coinID], anchor > 0 {
-            let gap = ((anchor - price) / anchor).doubleValue
-            change += gap * reversionStrength
+    /// One poll, awaited. Internal so tests (and pull-to-refresh) can run it directly, with no timer.
+    func refresh() async {
+        do {
+            let answer = try await fetch()
+            try Task.checkCancellation()
+            apply(seq: answer.seq, quotes: answer.quotes)
+            lastError = nil
+        } catch is CancellationError {
+            // Stopped (the app went to the background): nothing to report.
+        } catch {
+            lastError = error as? AppError ?? .network
         }
-
-        let moved = price * Decimal(1 + change)
-        return Swift.max(moved, minimumPrice)
     }
 
-    private func change24h(for coinID: String, price: Decimal, fallback: Double) -> Double {
-        guard let baseline = baselines[coinID], baseline > 0 else { return fallback }
-        return ((price / baseline) - 1).doubleValue * 100
+    /// Applies one answer, unless a newer one was already applied.
+    func apply(seq: Int64, quotes: [String: Quote]) {
+        guard seq >= lastSeq else { return }
+        lastSeq = seq
+        let merged = Self.merge(subject.value, with: quotes)
+        guard merged != subject.value else { return } // nothing moved: no frame for the screens to redraw
+        subject.send(merged)
+    }
+
+    /// `incoming` over `current`, coin by coin, except where `current` is newer.
+    nonisolated static func merge(_ current: [String: Quote], with incoming: [String: Quote]) -> [String: Quote] {
+        var next = current
+        for (id, quote) in incoming {
+            if let held = current[id], held.updatedAt > quote.updatedAt { continue }
+            next[id] = quote
+        }
+        return next
     }
 }

@@ -16,6 +16,8 @@ import Foundation
 enum Route: Hashable, Sendable {
     /// Coin detail — pushed from Market, Watchlist and Portfolio alike.
     case coinDetail(id: String)
+    /// Phase 7A: one coin's transactions, from the portfolio.
+    case coinHistory(id: String)
     /// The in-app design-system gallery, reachable from Settings.
     case designSystem
 }

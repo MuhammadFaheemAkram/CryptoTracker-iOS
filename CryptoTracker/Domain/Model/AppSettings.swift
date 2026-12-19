@@ -23,6 +23,13 @@ enum AppearanceMode: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
+    /// Phase 7A: the API spells it Android's way ("SYSTEM").
+    var apiName: String { rawValue.uppercased() }
+
+    init?(apiName: String) {
+        self.init(rawValue: apiName.lowercased())
+    }
+
     var symbolName: String {
         switch self {
         case .system: "iphone"

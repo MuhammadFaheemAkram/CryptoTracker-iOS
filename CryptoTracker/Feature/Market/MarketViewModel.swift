@@ -55,7 +55,7 @@ final class MarketViewModel {
     /// Whatever the user picked in Settings. The pipeline has treated currency as a live
     /// input since Phase 3, so switching from a local subject to the settings store changed
     /// the source and nothing else.
-    private(set) var currency: Currency = .usd
+    private(set) var currency: DisplayCurrency = .usd
 
     /// Whether the market is currently moving — drives the "Live" badge.
     var isLive: Bool { repository.isLive }
@@ -74,7 +74,7 @@ final class MarketViewModel {
     private let observeCoins: ObserveCoinsUseCase
     private let observeQuotes: ObserveQuotesUseCase
     private let observeWatchlist: ObserveWatchlistUseCase
-    private let observeSettings: ObserveSettingsUseCase
+    private let observeCurrency: ObserveDisplayCurrencyUseCase
     private let toggleWatch: ToggleWatchUseCase
     private let repository: MarketRepository
     private let debounceInterval: DispatchQueue.SchedulerTimeType.Stride
@@ -88,7 +88,7 @@ final class MarketViewModel {
         observeCoins: ObserveCoinsUseCase,
         observeQuotes: ObserveQuotesUseCase,
         observeWatchlist: ObserveWatchlistUseCase,
-        observeSettings: ObserveSettingsUseCase,
+        observeCurrency: ObserveDisplayCurrencyUseCase,
         toggleWatch: ToggleWatchUseCase,
         repository: MarketRepository,
         debounceInterval: DispatchQueue.SchedulerTimeType.Stride = .milliseconds(300),
@@ -98,12 +98,12 @@ final class MarketViewModel {
         self.observeCoins = observeCoins
         self.observeQuotes = observeQuotes
         self.observeWatchlist = observeWatchlist
-        self.observeSettings = observeSettings
+        self.observeCurrency = observeCurrency
         self.toggleWatch = toggleWatch
         self.repository = repository
         self.debounceInterval = debounceInterval
         self.scheduler = scheduler
-        self.currency = observeSettings.current.currency
+        self.currency = observeCurrency.current
     }
 
     // MARK: - Intents
@@ -186,9 +186,9 @@ final class MarketViewModel {
             market,
             query,
             sortSubject.removeDuplicates(),
-            observeSettings.currency()
+            observeCurrency.execute()
         )
-        .map { market, query, sort, currency -> (MarketState, Currency) in
+        .map { market, query, sort, currency -> (MarketState, DisplayCurrency) in
             let (coins, snapshot, watchlist) = market
             let rows = Self.buildRows(
                 coins: coins,
@@ -250,7 +250,7 @@ final class MarketViewModel {
     /// stay out of the sorting and filtering logic entirely.
     nonisolated static func render(
         _ rows: [MarketCoin],
-        currency: Currency,
+        currency: DisplayCurrency,
         locale: Locale = .autoupdatingCurrent
     ) -> [CoinRowModel] {
         rows.map { CoinRowModel($0, currency: currency, locale: locale) }

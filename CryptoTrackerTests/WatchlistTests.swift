@@ -222,7 +222,7 @@ struct WatchlistViewModelTests {
             observeCoins: ObserveCoinsUseCase(repository: market),
             observeQuotes: ObserveQuotesUseCase(repository: market),
             observeWatchlist: ObserveWatchlistUseCase(repository: watchlist),
-            observeSettings: ObserveSettingsUseCase(repository: makeTestSettingsStore()),
+            observeCurrency: makeCurrencyUseCase(settings: makeTestSettingsStore()),
             removeFromWatchlist: RemoveFromWatchlistUseCase(repository: watchlist),
             reorderWatchlist: ReorderWatchlistUseCase(repository: watchlist)
         )

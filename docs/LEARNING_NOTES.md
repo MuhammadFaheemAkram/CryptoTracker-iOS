@@ -625,3 +625,37 @@ one line per view model:
 
 No pipeline changed shape. No derivation function was touched. That is what the seams were
 for, and it is why the last phase was the smallest.
+
+---
+
+## Phase 7A: the same app, on a real server
+
+**The seams held again.** The market went from a bundled file to `URLSession` behind the same
+`MarketService` protocol, and the ticker from a random walk to polling behind the same
+`CurrentValueSubject`. The Combine pipelines didn't change shape; only their sources did.
+
+**Offline first means the server is a peer, not the truth for the screen.** Every save goes
+to SwiftData and shows at once. A row carries a sync state (`pendingCreate`, `pendingRemove`,
+…) and `SyncEngine` reconciles later: push in an order the server can accept, then pull.
+Think of a notebook you write in all day and copy into the shared ledger when you reach the
+office; the copy must never overwrite a line you wrote on the way there (`changedAt`).
+
+**Order on the wire is part of correctness.** A purchase goes up before the sale it pays
+for; a sale is deleted before the purchase it needed; a drag is sent as "after the coin now
+before it", read at the moment it's sent, so earlier drags are already in place.
+
+**One actor instead of locks.** `@MainActor` on `APIClient` and `SyncEngine` makes "only one
+refresh" and "only one sync" ordinary properties (`refreshTask`, `currentRun`). The catch is
+reentrancy: at every `await` the world can change, so check again after it. The one bug the
+7A tests found in the engine was exactly that gap.
+
+**`Decimal` has a size.** 38 significant digits. The server's Python `Decimal` was set to 80.
+For money that is invisible; for a test that demands the server's 18th decimal on
+billion-dollar random ledgers, it is three cases, which the test pins rather than hides.
+
+**Tokens rotate.** Every refresh returns a new refresh token and kills the old one. Two
+requests refreshing at once would log the person out, so all of them wait on one refresh.
+
+**Safe defaults beat careful callers.** `AppEnvironment()` keeps tokens in memory; only
+`live()` uses the Keychain. A test or a preview can't touch a real sign-in, because it would
+have to ask for it.

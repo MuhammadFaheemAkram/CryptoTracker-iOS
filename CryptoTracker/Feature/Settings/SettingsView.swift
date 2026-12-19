@@ -17,6 +17,8 @@ import SwiftUI
 struct SettingsView: View {
     @Environment(Router.self) private var router
     @State private var model: SettingsViewModel
+    /// Signing out removes the account's data from this phone, so it asks first.
+    @State private var isConfirmingSignOut = false
 
     init(model: SettingsViewModel) {
         _model = State(initialValue: model)
@@ -24,6 +26,7 @@ struct SettingsView: View {
 
     var body: some View {
         List {
+            accountSection
             marketSection
             appearanceSection
             designSection
@@ -33,6 +36,85 @@ struct SettingsView: View {
         .navigationTitle(AppTab.settings.title)
         .scrollContentBackground(.hidden)
         .screenBackground()
+    }
+
+    // MARK: - Account (Phase 7A)
+
+    /// Optional: the market works without an account. Signed in, the watchlist, portfolio, currency and
+    /// appearance follow the person to their other devices.
+    @ViewBuilder
+    private var accountSection: some View {
+        Section {
+            switch model.session {
+            case .guest:
+                Button {
+                    router.present(.signIn)
+                } label: {
+                    SettingsLabel(symbolName: "person.crop.circle.badge.plus", tint: Theme.Colors.accent, title: "Sign in or create an account")
+                }
+            case .signedIn(let account):
+                LabeledContent {
+                    Text(account.email)
+                        .font(Theme.Typography.footnote)
+                        .foregroundStyle(Theme.Colors.textSecondary)
+                } label: {
+                    SettingsLabel(symbolName: "person.crop.circle.fill", tint: Theme.Colors.positive, title: account.name)
+                }
+                Button {
+                    model.syncNow()
+                } label: {
+                    HStack {
+                        SettingsLabel(symbolName: "arrow.triangle.2.circlepath", tint: Theme.Colors.accent, title: "Sync now")
+                        Spacer()
+                        if model.syncStatus.isSyncing { ProgressView() }
+                    }
+                }
+                .disabled(model.syncStatus.isSyncing)
+                signOutButton
+            case .expired(let account):
+                LabeledContent {
+                    Text(account.email)
+                        .font(Theme.Typography.footnote)
+                        .foregroundStyle(Theme.Colors.textSecondary)
+                } label: {
+                    SettingsLabel(symbolName: "person.crop.circle.badge.exclamationmark", tint: Theme.Colors.negative, title: account.name)
+                }
+                Button {
+                    router.present(.signIn)
+                } label: {
+                    SettingsLabel(symbolName: "key.fill", tint: Theme.Colors.accent, title: "Sign in again")
+                }
+                signOutButton
+            }
+        } header: {
+            Text("Account")
+        } footer: {
+            switch model.session {
+            case .guest:
+                Text("Optional. Signed in, your watchlist, portfolio, currency and appearance follow you to your other devices.")
+            case .signedIn:
+                Text(model.syncSummary)
+            case .expired:
+                Text("Your session ended. Your changes stay on this phone until you sign in again.")
+            }
+        }
+    }
+
+    private var signOutButton: some View {
+        Button(role: .destructive) {
+            isConfirmingSignOut = true
+        } label: {
+            SettingsLabel(symbolName: "rectangle.portrait.and.arrow.right", tint: Theme.Colors.negative, title: "Sign out")
+        }
+        .disabled(model.isSigningOut)
+        // An alert, not a confirmationDialog: inside a List on iOS 26 the dialog's popover can
+        // point at the wrong row.
+        .alert("Sign out?", isPresented: $isConfirmingSignOut) {
+            Button("Sign out", role: .destructive) { model.signOut() }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text(model.signOutWarning)
+        }
     }
 
     // MARK: - Market
@@ -68,9 +150,15 @@ struct SettingsView: View {
         } header: {
             Text("Market")
         } footer: {
-            Text(model.tickInterval.isRunning
-                 ? "Prices move \(model.tickInterval.subtitle.lowercased()). Every price in the app reformats immediately when you change currency."
-                 : "Prices are frozen at their last values. Every price in the app reformats immediately when you change currency.")
+            VStack(alignment: .leading, spacing: Theme.Spacing.xs) {
+                Text(model.tickInterval.isRunning
+                     ? "Prices refresh \(model.tickInterval.subtitle.lowercased()). Every price is converted at the European Central Bank's daily rate."
+                     : "Prices are frozen at their last values. Every price is converted at the European Central Bank's daily rate.")
+                if model.displayCurrency.isFallback {
+                    Text("Today's \(model.currency.code) rate hasn't loaded yet, so prices show in US dollars.")
+                        .foregroundStyle(Theme.Colors.negative)
+                }
+            }
         }
     }
 

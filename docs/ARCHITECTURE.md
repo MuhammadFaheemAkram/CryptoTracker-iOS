@@ -52,9 +52,28 @@ implements them. So the dependency arrow points inward even though the data flow
        │            Repository (protocol → impl)             │
        └───────┬───────────────┬──────────────┬──────────────┘
                ▼               ▼              ▼
-        FakeMarketService  PriceTicker    SwiftData
-        (bundled JSON)     (Combine)      (@Model)
+        APIMarketService   PriceTicker    SwiftData
+        (URLSession, 7A)   (polls, 7A)    (@Model)
 ```
+
+Since Phase 7A there is a second path for the account's data, and it never feeds a screen
+directly:
+
+```text
+  screen ──save──▶ SwiftData row (pending) ──publisher──▶ screen       (instant, offline too)
+                          │
+                          └─ onLocalChange ──▶ SyncEngine (debounced 400 ms)
+                                                 │ push: stars, drags, transactions, settings
+                                                 │ pull: watchlist, every transaction page, settings
+                                                 ▼
+                                          APIAccountService ──▶ APIClient ──▶ /v1/me/…
+                                                 │
+                          SwiftData row (synced) ◀┘ ──publisher──▶ screen
+```
+
+SwiftData stays the single source of truth for the UI. The server is a place to send
+changes and to pull other devices' changes from; a screen can't tell whether the row it
+shows was written by the person or by a sync.
 
 Two directions of travel, deliberately different:
 
@@ -197,12 +216,19 @@ own in-memory container.
 Every phase adds **one** layer to `AppEnvironment` and nothing anywhere else:
 
 ```text
-FakeMarketService ──▶ DefaultMarketRepository ──▶ LoadMarket / ObserveCoins / ObserveQuotes
-PriceTicker       ──┘
+APIMarketService  ──▶ DefaultMarketRepository ──▶ LoadMarket / ObserveCoins / ObserveQuotes
+PriceTicker       ──┘          (7A: was FakeMarketService)
 ModelContainer    ──▶ SwiftDataWatchlistRepository ──▶ watchlist use cases
-                  └─▶ SwiftDataPortfolioRepository ──▶ portfolio use cases
+                  ├─▶ SwiftDataPortfolioRepository ──▶ transaction use cases (7A: the ledger)
+                  └─▶ SwiftDataFxRepository        ──▶ ObserveDisplayCurrency (7A)
 UserDefaults      ──▶ UserDefaultsSettingsStore    ──▶ settings use cases
+Keychain          ──▶ AuthSession ──▶ APIClient ──▶ APIAccountService ──▶ SyncEngine, AuthRepository (7A)
 ```
+
+**7A's defaults are the safe ones.** `AppEnvironment.init` defaults to an in-memory token
+store, an in-memory account store and a throwaway sync-book suite; only `live()` passes the
+Keychain and `UserDefaults.standard`. A test or a preview that builds an environment can
+never read or overwrite a real sign-in.
 
 Each phase added exactly one row to that table and nothing else. Phase 6's settings store
 was the last, and adding it changed one line in each view model that formats money —
@@ -224,7 +250,9 @@ which makes unannotated types implicitly main-actor isolated. Turning it off mea
 isolation has to be stated:
 
 - **`@MainActor`** — `Router`, `AppEnvironment`, every view model, and the whole Combine
-  surface: `PriceTicker`, `MarketRepository`, the use cases.
+  surface: `PriceTicker`, `MarketRepository`, the use cases. Since 7A also `APIClient`,
+  `AuthSession` and `SyncEngine`: one actor means a token refresh and a sync run are
+  serialised by construction (`refreshTask`, `currentRun`), with no locks.
 - **`Sendable`** — `Coin`, `Quote`, `QuoteSnapshot`, `PriceDirection`, `CoinRowModel`,
   `Route`, `AppTab`. Anything that crosses an isolation boundary.
 - **`nonisolated`** — pure functions: `buildRows`, `render`, `sorted`, `matches`, and

@@ -25,10 +25,15 @@ struct RootView: View {
             .sheet(item: sheetBinding) { sheet in
                 // Presented from the root rather than from Portfolio, so "Add to portfolio"
                 // works from Coin Detail on any tab without each screen owning a copy.
-                HoldingEditorView(
-                    model: environment.makeHoldingEditorViewModel(for: sheet),
-                    onFinish: { router.dismissSheet() }
-                )
+                switch sheet {
+                case .signIn:
+                    SignInView(model: environment.makeSignInViewModel(), onFinish: { router.dismissSheet() })
+                case .addTransaction, .editTransaction:
+                    TransactionEditorView(
+                        model: environment.makeTransactionEditorViewModel(for: sheet),
+                        onFinish: { router.dismissSheet() }
+                    )
+                }
             }
     }
 
@@ -97,6 +102,9 @@ struct RootView: View {
             // A fresh view model per push: the live chart accumulates ticks from the moment
             // the screen opens, and reusing one would show the previous coin's history.
             CoinDetailView(model: environment.makeCoinDetailViewModel(coinID: id))
+                .id(id)
+        case .coinHistory(let id):
+            CoinHistoryView(model: environment.makeCoinHistoryViewModel(coinID: id))
                 .id(id)
         case .designSystem:
             DesignSystemGalleryView()

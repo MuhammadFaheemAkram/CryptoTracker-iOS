@@ -128,19 +128,50 @@ exists only for chart plotting, percentages and the ticker's random walk.
     @Attribute(.unique) var coinID: String
     var addedAt: Date
     var sortIndex: Int
+    var syncStateRaw: String = "pendingAdd"   // 7A
+    var movedAt: Date?                        // 7A: a drag not sent yet
 }
 
-@Model final class HoldingRecord {
-    @Attribute(.unique) var id: UUID
+@Model final class TransactionRecord {        // 7A: the ledger
+    @Attribute(.unique) var id: UUID          // made on the phone, kept by the server
     var coinID: String
+    var type: String                          // BUY / SELL / TRANSFER_IN
     var amount: Decimal
-    var buyPrice: Decimal
-    var addedAt: Date
+    var price: Decimal
+    var fee: Decimal
+    var currency: String                      // USD / EUR / GBP / JPY
+    var executedAt: Date
+    var note: String?
+    var usdRate: Decimal?                     // the server's, once synced
+    var rateDay: String?
+    var syncStateRaw: String
+    var changedAt: Date                       // "was it edited while on its way?"
 }
+
+@Model final class FxRateRecord {             // 7A: ECB rates, by day
+    @Attribute(.unique) var key: String       // "2026-12-11|EUR"
+    var day: String
+    var currency: String
+    var rate: Decimal                         // 1 USD = rate × currency
+}
+
+@Model final class HoldingRecord { … }        // Phase 5; kept only so 7A can move its rows
 ```
 
-The schema is declared once, in `PersistenceController`, and both models share one
+The schema is declared once, in `PersistenceController`, and every model shares one
 container.
+
+**Phase 7A's migration is lightweight.** New models, and new properties with defaults, are
+what SwiftData migrates by itself. The one real change, holdings becoming transactions, is
+done in code by `LegacyHoldingsMigration` at launch: each `HoldingRecord` becomes a `BUY`
+`TransactionRecord` with the same UUID, in USD (what the old app's numbers always were),
+marked `pendingCreate`, and the holding is deleted, all in one save. Keeping the UUID makes
+it safe to run twice, or after a crash halfway: a transaction with that id already exists.
+
+**Sync states.** Stars: `pendingAdd`, `synced`, `pendingRemove` (hidden, removed on the
+server at the next sync), plus `movedAt` for a drag. Transactions: `pendingCreate`,
+`pendingUpdate`, `pendingDelete`, `synced`. A row that never reached the server is simply
+deleted, never tombstoned: a tombstone would delete the account's copy at the first sign-in.
 
 `HoldingRecord` stores `Decimal`, not `Double` — this is the number a user typed and expects
 to see again exactly. It is named `HoldingRecord` because the domain owns the name
@@ -275,3 +306,4 @@ row never contradicts the badge beside it.
 | 4 | `WatchItem` (`@Model`), `Watchlist`, `TickHistory`, `PricePoint`, `CoinDetail` |
 | 5 | `HoldingRecord` (`@Model`), `Holding`, `PortfolioPosition`, `PortfolioValuation`, `AllocationSlice`, `SheetRoute` |
 | 6 | Settings-backed preferences |
+| 7A | `TransactionRecord`, `FxRateRecord` (`@Model`), `SyncState`, `Transaction`, `TransactionType`, `ExchangeRates`, `DisplayCurrency`, `ChartRange`, `Ledger` (`Entry`, `Lot`, `Position`, `Oversold`), `PortfolioPosition` per coin, `ClosedPosition`, `Account`, `SessionState`, `AuthTokens`, `SyncStatus`; the API DTOs; `Holding` removed |

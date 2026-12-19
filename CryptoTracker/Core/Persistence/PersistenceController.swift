@@ -16,7 +16,11 @@ enum PersistenceController {
 
     /// Every `@Model` the app stores.
     static var schema: Schema {
-        Schema([WatchItem.self, HoldingRecord.self])
+        // Phase 7A adds two models and two properties with default values: changes SwiftData migrates by
+        // itself (a "lightweight" migration), so no VersionedSchema is needed. HoldingRecord stays in the
+        // schema only so the store can still be opened and read once; `LegacyHoldingsMigration` turns every
+        // holding into a BUY transaction and empties it.
+        Schema([WatchItem.self, HoldingRecord.self, TransactionRecord.self, FxRateRecord.self])
     }
 
     /// - Parameter inMemory: `true` gives a store that never touches disk. Every SwiftData

@@ -75,34 +75,29 @@ struct TickHistoryTests {
     }
 }
 
-@Suite("Weekly chart points")
-struct WeeklyPointsTests {
-    private let end = Date(timeIntervalSince1970: 1_700_000_000)
+@Suite("Chart joining")
+struct ChartJoiningTests {
+    private let base = Date(timeIntervalSince1970: 1_000_000)
 
-    @Test("The seeded series is spread across the week, ending at the current tick")
-    func spreadsAcrossTheWeek() throws {
-        let points = CoinDetailViewModel.weeklyPoints(from: [1, 2, 3, 4, 5], endingAt: end)
-
-        #expect(points.count == 5)
-        #expect(try #require(points.last).date == end)
-        #expect(try #require(points.first).date == end.addingTimeInterval(-7 * 24 * 3600))
-        #expect(points.map(\.price) == [1, 2, 3, 4, 5])
+    private func point(_ seconds: TimeInterval, _ price: Decimal) -> PricePoint {
+        PricePoint(date: base.addingTimeInterval(seconds), price: price)
     }
 
-    @Test("Timestamps are evenly spaced and strictly increasing")
-    func timestampsAreOrdered() {
-        let points = CoinDetailViewModel.weeklyPoints(from: Array(repeating: 1.0, count: 24), endingAt: end)
-        let gaps = zip(points, points.dropFirst()).map { $1.date.timeIntervalSince($0.date) }
-
-        #expect(points.count == 24)
-        #expect(gaps.allSatisfy { $0 > 0 })
-        #expect(Set(gaps.map { ($0 * 1000).rounded() }).count == 1)
+    @Test("Live points come after the server's last bucket")
+    func liveAfterHistory() {
+        let joined = CoinDetailViewModel.joined(history: [point(0, 1), point(60, 2)], live: [point(90, 3)])
+        #expect(joined.map(\.price) == [1, 2, 3])
     }
 
-    @Test("Degenerate series do not crash")
-    func degenerateSeries() {
-        #expect(CoinDetailViewModel.weeklyPoints(from: [], endingAt: end).isEmpty)
-        #expect(CoinDetailViewModel.weeklyPoints(from: [42], endingAt: end).count == 1)
+    @Test("A live point older than the last bucket is dropped, so the line never goes back in time")
+    func olderLiveDropped() {
+        let joined = CoinDetailViewModel.joined(history: [point(0, 1), point(60, 2)], live: [point(30, 9), point(60, 9), point(61, 3)])
+        #expect(joined.map(\.price) == [1, 2, 3])
+    }
+
+    @Test("With no history yet, the live points are the chart")
+    func noHistory() {
+        #expect(CoinDetailViewModel.joined(history: [], live: [point(0, 5)]).count == 1)
     }
 }
 
@@ -123,8 +118,10 @@ struct CoinDetailViewModelTests {
             observeCoins: ObserveCoinsUseCase(repository: market),
             observeQuotes: ObserveQuotesUseCase(repository: market),
             observeWatchlist: ObserveWatchlistUseCase(repository: watchlist),
-            observeSettings: ObserveSettingsUseCase(repository: makeTestSettingsStore()),
+            observeCurrency: makeCurrencyUseCase(settings: makeTestSettingsStore()),
+            observeTransactions: ObserveTransactionsUseCase(repository: SwiftDataPortfolioRepository(container: container)),
             toggleWatch: ToggleWatchUseCase(repository: watchlist),
+            repository: market,
             historyCapacity: historyCapacity
         )
         return (model, market, watchlist, container)
@@ -169,13 +166,12 @@ struct CoinDetailViewModelTests {
         _ = try await market.loadSeed()
         #expect(await waitUntil { model.detail != nil })
         #expect(model.detail?.history.count == 1)
-        #expect(model.isCollectingTicks)
+        #expect(await waitUntil { !model.isLoadingChart })
 
         market.move("bitcoin", to: Decimal(string: "67300")!)
         market.move("bitcoin", to: Decimal(string: "67250")!)
 
         #expect(await waitUntil { model.detail?.history.count == 3 })
-        #expect(!model.isCollectingTicks)
         #expect(model.chartPoints.map(\.price) == [
             Decimal(string: "67240.50")!, Decimal(string: "67300")!, Decimal(string: "67250")!
         ])
@@ -212,20 +208,83 @@ struct CoinDetailViewModelTests {
         #expect(await waitUntil { model.detail?.direction == .down })
     }
 
-    @Test("The 7-day range plots the seeded series, not the live buffer")
-    func weekRangeUsesSeedSeries() async throws {
+    @Test("Each range loads the server's chart; Live adds the ticks, the others the current price")
+    func rangesLoadFromServer() async throws {
         let (model, market, _, container) = try makeEnvironment()
         defer { _ = container }
+        let old = Date(timeIntervalSince1970: -3600)
+        market.chartResult = .success([
+            PricePoint(date: old, price: 60_000),
+            PricePoint(date: old.addingTimeInterval(60), price: 61_000)
+        ])
 
         _ = try await market.loadSeed()
-        #expect(await waitUntil { model.detail != nil })
-
-        model.range = .live
-        #expect(model.chartPoints.count == 1)
+        #expect(await waitUntil { model.detail != nil && !model.isLoadingChart })
+        #expect(market.chartRequests == [.live])
+        #expect(model.chartPoints.count == 3) // two buckets + the live tick
 
         model.range = .week
-        #expect(model.chartPoints.count == TestMarket.coins[0].sparkline.count)
-        #expect(!model.isCollectingTicks)     // the week range is always plottable
+        #expect(await waitUntil { market.chartRequests == [.live, .week] && !model.isLoadingChart })
+        #expect(model.chartPoints.map(\.price) == [60_000, 61_000, Decimal(string: "67240.50")!])
+    }
+
+    @Test("A chart that fails to load says so, and retrying asks again")
+    func chartFailure() async throws {
+        let (model, market, _, container) = try makeEnvironment()
+        defer { _ = container }
+        market.chartResult = .failure(.network)
+        _ = try await market.loadSeed()
+
+        #expect(await waitUntil { model.chartError == .network })
+        market.chartResult = .success([])
+        model.retryChart()
+        #expect(await waitUntil { model.chartError == nil && !model.isLoadingChart })
+    }
+
+    @Test("Prices are converted into the chosen currency")
+    func convertedPrices() async throws {
+        let container = try PersistenceController.makeContainer(inMemory: true)
+        let watchlist = SwiftDataWatchlistRepository(container: container)
+        let market = StubMarketRepository()
+        let model = CoinDetailViewModel(
+            coinID: "bitcoin",
+            observeCoins: ObserveCoinsUseCase(repository: market),
+            observeQuotes: ObserveQuotesUseCase(repository: market),
+            observeWatchlist: ObserveWatchlistUseCase(repository: watchlist),
+            observeCurrency: makeCurrencyUseCase(settings: makeTestSettingsStore(currency: .jpy)),
+            observeTransactions: ObserveTransactionsUseCase(repository: SwiftDataPortfolioRepository(container: container)),
+            toggleWatch: ToggleWatchUseCase(repository: watchlist),
+            repository: market
+        )
+        _ = try await market.loadSeed()
+        #expect(await waitUntil { model.detail != nil && !model.isLoadingChart })
+
+        #expect(model.currency.code == "JPY")
+        #expect(model.chartPoints.last?.price == Decimal(string: "67240.50")! * 150)
+    }
+
+    @Test("What the person holds of the coin comes from the ledger")
+    func heldAmount() async throws {
+        let container = try PersistenceController.makeContainer(inMemory: true)
+        let watchlist = SwiftDataWatchlistRepository(container: container)
+        let portfolio = SwiftDataPortfolioRepository(container: container)
+        let market = StubMarketRepository()
+        let model = CoinDetailViewModel(
+            coinID: "bitcoin",
+            observeCoins: ObserveCoinsUseCase(repository: market),
+            observeQuotes: ObserveQuotesUseCase(repository: market),
+            observeWatchlist: ObserveWatchlistUseCase(repository: watchlist),
+            observeCurrency: makeCurrencyUseCase(settings: makeTestSettingsStore()),
+            observeTransactions: ObserveTransactionsUseCase(repository: portfolio),
+            toggleWatch: ToggleWatchUseCase(repository: watchlist),
+            repository: market
+        )
+        #expect(model.heldAmount == nil)
+
+        try portfolio.save(.fixture(amount: 2, executedAt: Date(timeIntervalSince1970: 1)))
+        try portfolio.save(.fixture(type: .sell, amount: Decimal(string: "0.5")!, executedAt: Date(timeIntervalSince1970: 2)))
+
+        #expect(await waitUntil { model.heldAmount == Decimal(string: "1.5")! })
     }
 
     @Test("Starring from detail reaches the store and comes back through the stream")

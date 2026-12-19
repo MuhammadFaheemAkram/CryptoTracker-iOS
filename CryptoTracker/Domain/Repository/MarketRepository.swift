@@ -61,4 +61,7 @@ protocol MarketRepository: Sendable {
 
     /// Changes the cadence, restarting the stream if it is running.
     func setInterval(_ interval: TickInterval)
+
+    /// Phase 7A: one range of a coin's history from the server, in USD, oldest first.
+    func loadChart(coinID: String, range: ChartRange) async throws -> [PricePoint]
 }

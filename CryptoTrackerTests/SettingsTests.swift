@@ -117,13 +117,14 @@ struct SettingsViewModelTests {
     private func makeViewModel() -> (SettingsViewModel, UserDefaultsSettingsStore, String) {
         let name = "settings-vm-\(UUID().uuidString)"
         let store = UserDefaultsSettingsStore(defaults: UserDefaults(suiteName: name)!)
-        let model = SettingsViewModel(
-            observeSettings: ObserveSettingsUseCase(repository: store),
-            updateCurrency: UpdateCurrencyUseCase(repository: store),
-            updateInterval: UpdateIntervalUseCase(repository: store),
-            updateTheme: UpdateThemeUseCase(repository: store)
+        // Phase 7A: the screen also shows the account and the sync, so it comes from the composition root,
+        // whose defaults keep tokens and the account in memory (nothing touches the Keychain).
+        let environment = AppEnvironment(
+            marketService: FakeMarketService(latency: .zero),
+            modelContainer: try! PersistenceController.makeContainer(inMemory: true),
+            settingsRepository: store
         )
-        return (model, store, name)
+        return (environment.makeSettingsViewModel(), store, name)
     }
 
     @Test("Reads the current settings on creation")
@@ -133,6 +134,7 @@ struct SettingsViewModelTests {
 
         #expect(model.currency == .usd)
         #expect(model.appearance == .system)
+        #expect(model.session == .guest)
     }
 
     @Test("Setting a picker writes through to the store")
@@ -227,7 +229,7 @@ struct SettingsIntegrationTests {
             observeCoins: ObserveCoinsUseCase(repository: market),
             observeQuotes: ObserveQuotesUseCase(repository: market),
             observeWatchlist: ObserveWatchlistUseCase(repository: watchlist),
-            observeSettings: ObserveSettingsUseCase(repository: settings),
+            observeCurrency: makeCurrencyUseCase(settings: settings),
             toggleWatch: ToggleWatchUseCase(repository: watchlist),
             repository: market,
             debounceInterval: .zero
@@ -240,7 +242,7 @@ struct SettingsIntegrationTests {
         settings.setCurrency(.gbp)
 
         #expect(await waitUntil { model.state.rows.first?.priceText.contains("£") == true })
-        #expect(model.currency == .gbp)
+        #expect(model.currency.currency == .gbp)
         // Reformatted, not re-fetched.
         #expect(market.startCount == 1)
     }
@@ -293,7 +295,11 @@ struct SettingsIntegrationTests {
         let defaults = UserDefaults(suiteName: name)!
         UserDefaultsSettingsStore(defaults: defaults).setCurrency(.jpy)
 
+        // Phase 7A: yen are shown only once a yen rate is known, so the store already holds one (as it
+        // would after any earlier launch).
         let container = try PersistenceController.makeContainer(inMemory: true)
+        container.mainContext.insert(FxRateRecord(day: "2026-12-11", currency: "JPY", rate: 150))
+        try container.mainContext.save()
         let environment = AppEnvironment(
             marketService: FakeMarketService(latency: .zero),
             modelContainer: container,
@@ -302,7 +308,7 @@ struct SettingsIntegrationTests {
 
         // Not after a subscription arrives — the view model seeds itself from `current`, so
         // the first frame is already right.
-        #expect(environment.makeMarketViewModel().currency == .jpy)
-        #expect(environment.makePortfolioViewModel().currency == .jpy)
+        #expect(environment.makeMarketViewModel().currency.currency == .jpy)
+        #expect(environment.makePortfolioViewModel().currency.currency == .jpy)
     }
 }

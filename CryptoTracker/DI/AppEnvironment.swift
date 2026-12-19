@@ -16,18 +16,22 @@ import SwiftUI
 /// point ever constructs its own dependency, which is what makes a screen swappable with
 /// a fake in tests and previews.
 ///
-/// Swapping `FakeMarketService` for a `URLSessionMarketService` is a change to the default
-/// argument below and nothing else. Each remaining phase adds one layer here:
-///
-/// The graph is complete as of Phase 6:
+/// Phase 7A puts the CryptoTracker API under it: the market, exchange rates and (signed in) the account.
 ///
 /// ```text
-/// FakeMarketService ──▶ DefaultMarketRepository ──▶ LoadMarket / ObserveCoins / ObserveQuotes
-/// PriceTicker       ──┘
-/// ModelContainer    ──▶ SwiftDataWatchlistRepository ──▶ watchlist use cases
-///                   └─▶ SwiftDataPortfolioRepository ──▶ portfolio use cases
-/// UserDefaults      ──▶ UserDefaultsSettingsStore    ──▶ settings use cases
+/// APIClient ──▶ APIMarketService ──▶ DefaultMarketRepository ──▶ LoadMarket / ObserveCoins / ObserveQuotes
+///    │                │          PriceTicker (polls quotes) ──┘
+///    │                └──────▶ SwiftDataFxRepository ──▶ ObserveDisplayCurrency
+///    └──────▶ APIAccountService ──▶ AuthRepository (sign in / up / out)
+///                              └──▶ SyncEngine ◀── SwiftData watchlist + ledger, settings
+/// ModelContainer ──▶ SwiftDataWatchlistRepository ──▶ watchlist use cases
+///                └─▶ SwiftDataPortfolioRepository ──▶ portfolio (ledger) use cases
+/// UserDefaults   ──▶ UserDefaultsSettingsStore    ──▶ settings use cases
 /// ```
+///
+/// The initialiser's defaults are the SAFE ones (memory for the tokens, the account and the sync's book): a
+/// test or a preview that forgets one can never read the real Keychain or sync a real account. `live()` passes
+/// the real stores.
 @MainActor
 @Observable
 final class AppEnvironment {
@@ -35,14 +39,21 @@ final class AppEnvironment {
 
     // Data sources
     let marketService: MarketService
+    let accountService: AccountService
     let priceTicker: PriceTicker
     let modelContainer: ModelContainer
+    let authSession: AuthSession
 
     // Repositories
     let marketRepository: MarketRepository
     let watchlistRepository: WatchlistRepository
     let portfolioRepository: PortfolioRepository
     let settingsRepository: SettingsRepository
+    let fxRepository: FxRepository
+
+    // Phase 7A: the account
+    let syncEngine: SyncEngine
+    let authRepository: AuthRepository
 
     // Use cases
     let loadMarket: LoadMarketUseCase
@@ -52,11 +63,11 @@ final class AppEnvironment {
     let toggleWatch: ToggleWatchUseCase
     let removeFromWatchlist: RemoveFromWatchlistUseCase
     let reorderWatchlist: ReorderWatchlistUseCase
-    let observeHoldings: ObserveHoldingsUseCase
-    let addHolding: AddHoldingUseCase
-    let updateHolding: UpdateHoldingUseCase
-    let removeHolding: RemoveHoldingUseCase
+    let observeTransactions: ObserveTransactionsUseCase
+    let saveTransaction: SaveTransactionUseCase
+    let deleteTransaction: DeleteTransactionUseCase
     let observeSettings: ObserveSettingsUseCase
+    let observeDisplayCurrency: ObserveDisplayCurrencyUseCase
     let updateCurrency: UpdateCurrencyUseCase
     let updateInterval: UpdateIntervalUseCase
     let updateTheme: UpdateThemeUseCase
@@ -68,16 +79,43 @@ final class AppEnvironment {
     private var cancellables = Set<AnyCancellable>()
 
     init(
-        marketService: MarketService = FakeMarketService(),
-        priceTicker: PriceTicker = PriceTicker(),
+        marketService: MarketService? = nil,
+        accountService: AccountService? = nil,
+        baseURL: URL = APIConfiguration.baseURL,
+        tokenStore: TokenStore = InMemoryTokenStore(),
+        accountStore: AccountStore = InMemoryAccountStore(),
+        syncDefaults: UserDefaults? = nil,
         modelContainer: ModelContainer = PersistenceController.makeAppContainer(),
         settingsRepository: SettingsRepository = UserDefaultsSettingsStore(),
-        router: Router = Router()
+        router: Router = Router(),
+        tickPublisher: @escaping PriceTicker.TickPublisherFactory = PriceTicker.timerTickPublisher
     ) {
         self.router = router
-        self.marketService = marketService
-        self.priceTicker = priceTicker
         self.modelContainer = modelContainer
+
+        // Holdings saved before 7A become BUY transactions, once (see LegacyHoldingsMigration).
+        do {
+            try LegacyHoldingsMigration.run(in: modelContainer.mainContext)
+        } catch {
+            assertionFailure("Couldn't move the holdings into the ledger: \(error)")
+        }
+
+        let authSession = AuthSession(tokenStore: tokenStore, accountStore: accountStore)
+        self.authSession = authSession
+        let client = APIClient(baseURL: baseURL, authSession: authSession)
+        let marketService = marketService ?? APIMarketService(client: client)
+        self.marketService = marketService
+        let accountService = accountService ?? APIAccountService(client: client)
+        self.accountService = accountService
+
+        let priceTicker = PriceTicker(
+            fetch: { [marketService] in
+                let answer = try await marketService.quotes()
+                return (answer.seq, CoinMapper.quotes(from: answer))
+            },
+            tickPublisher: tickPublisher
+        )
+        self.priceTicker = priceTicker
 
         let marketRepository = DefaultMarketRepository(service: marketService, ticker: priceTicker)
         self.marketRepository = marketRepository
@@ -89,6 +127,25 @@ final class AppEnvironment {
         self.portfolioRepository = portfolioRepository
 
         self.settingsRepository = settingsRepository
+        let fxRepository = SwiftDataFxRepository(container: modelContainer, service: marketService)
+        self.fxRepository = fxRepository
+
+        let syncEngine = SyncEngine(
+            api: accountService,
+            session: authSession,
+            watchlist: watchlistRepository,
+            portfolio: portfolioRepository,
+            settings: settingsRepository,
+            book: SyncBook(defaults: syncDefaults ?? UserDefaults(suiteName: "volatile-\(UUID().uuidString)")!)
+        )
+        self.syncEngine = syncEngine
+        self.authRepository = AuthRepository(api: accountService, session: authSession, sync: syncEngine) {
+            try watchlistRepository.clear()
+            try portfolioRepository.clear()
+        }
+        // Every change the person makes asks for a sync (debounced; nothing happens signed out).
+        watchlistRepository.onLocalChange = { [weak syncEngine] in syncEngine?.requestSync() }
+        portfolioRepository.onLocalChange = { [weak syncEngine] in syncEngine?.requestSync() }
 
         self.loadMarket = LoadMarketUseCase(repository: marketRepository)
         self.observeCoins = ObserveCoinsUseCase(repository: marketRepository)
@@ -97,16 +154,34 @@ final class AppEnvironment {
         self.toggleWatch = ToggleWatchUseCase(repository: watchlistRepository)
         self.removeFromWatchlist = RemoveFromWatchlistUseCase(repository: watchlistRepository)
         self.reorderWatchlist = ReorderWatchlistUseCase(repository: watchlistRepository)
-        self.observeHoldings = ObserveHoldingsUseCase(repository: portfolioRepository)
-        self.addHolding = AddHoldingUseCase(repository: portfolioRepository)
-        self.updateHolding = UpdateHoldingUseCase(repository: portfolioRepository)
-        self.removeHolding = RemoveHoldingUseCase(repository: portfolioRepository)
+        self.observeTransactions = ObserveTransactionsUseCase(repository: portfolioRepository)
+        self.saveTransaction = SaveTransactionUseCase(repository: portfolioRepository)
+        self.deleteTransaction = DeleteTransactionUseCase(repository: portfolioRepository)
         self.observeSettings = ObserveSettingsUseCase(repository: settingsRepository)
-        self.updateCurrency = UpdateCurrencyUseCase(repository: settingsRepository)
+        self.observeDisplayCurrency = ObserveDisplayCurrencyUseCase(settings: settingsRepository, fx: fxRepository)
+        self.updateCurrency = UpdateCurrencyUseCase(repository: settingsRepository) { [weak syncEngine] field in
+            syncEngine?.settingChanged(field)
+        }
         self.updateInterval = UpdateIntervalUseCase(repository: settingsRepository)
-        self.updateTheme = UpdateThemeUseCase(repository: settingsRepository)
+        self.updateTheme = UpdateThemeUseCase(repository: settingsRepository) { [weak syncEngine] field in
+            syncEngine?.settingChanged(field)
+        }
 
         bindSettings()
+        bindExchangeRates()
+    }
+
+    /// Phase 7A: the ledger's days → make sure each day's rates are stored, so every transaction converts at
+    /// its own day's rate, offline, forever after.
+    private func bindExchangeRates() {
+        portfolioRepository.transactions
+            .map { Set($0.map { $0.rateDay ?? PortfolioCalculator.utcDay($0.executedAt) }) }
+            .removeDuplicates()
+            .sink { [weak self] days in
+                guard let self, !days.isEmpty else { return }
+                Task { await self.fxRepository.ensureDays(days) }
+            }
+            .store(in: &cancellables)
     }
 
     /// The two settings that are not just formatting.
@@ -143,7 +218,7 @@ final class AppEnvironment {
             observeCoins: observeCoins,
             observeQuotes: observeQuotes,
             observeWatchlist: observeWatchlist,
-            observeSettings: observeSettings,
+            observeCurrency: observeDisplayCurrency,
             toggleWatch: toggleWatch,
             repository: marketRepository
         )
@@ -154,7 +229,7 @@ final class AppEnvironment {
             observeCoins: observeCoins,
             observeQuotes: observeQuotes,
             observeWatchlist: observeWatchlist,
-            observeSettings: observeSettings,
+            observeCurrency: observeDisplayCurrency,
             removeFromWatchlist: removeFromWatchlist,
             reorderWatchlist: reorderWatchlist
         )
@@ -166,8 +241,10 @@ final class AppEnvironment {
             observeCoins: observeCoins,
             observeQuotes: observeQuotes,
             observeWatchlist: observeWatchlist,
-            observeSettings: observeSettings,
-            toggleWatch: toggleWatch
+            observeCurrency: observeDisplayCurrency,
+            observeTransactions: observeTransactions,
+            toggleWatch: toggleWatch,
+            repository: marketRepository
         )
     }
 
@@ -175,32 +252,47 @@ final class AppEnvironment {
         PortfolioViewModel(
             observeCoins: observeCoins,
             observeQuotes: observeQuotes,
-            observeHoldings: observeHoldings,
-            observeSettings: observeSettings,
-            removeHolding: removeHolding
+            observeTransactions: observeTransactions,
+            observeCurrency: observeDisplayCurrency
         )
     }
 
-    /// Builds the editor for whichever sheet was requested, resolving an edit's id to the
-    /// holding it names. An id that no longer exists falls back to "add", which is the
-    /// sensible outcome for an edit whose subject was deleted underneath it.
-    func makeHoldingEditorViewModel(for sheet: SheetRoute) -> HoldingEditorViewModel {
-        let mode: HoldingEditorViewModel.Mode
+    func makeCoinHistoryViewModel(coinID: String) -> CoinHistoryViewModel {
+        CoinHistoryViewModel(
+            coinID: coinID,
+            observeCoins: observeCoins,
+            observeTransactions: observeTransactions,
+            observeCurrency: observeDisplayCurrency,
+            deleteTransaction: deleteTransaction
+        )
+    }
+
+    /// Builds the editor for whichever sheet was requested, resolving an edit's id to the transaction it
+    /// names. An id that no longer exists falls back to "add", which is the sensible outcome for an edit whose
+    /// subject was deleted underneath it (by the sync, say).
+    func makeTransactionEditorViewModel(for sheet: SheetRoute) -> TransactionEditorViewModel {
+        let mode: TransactionEditorViewModel.Mode
         switch sheet {
-        case .addHolding(let coinID):
-            mode = .add(coinID: coinID)
-        case .editHolding(let id):
-            mode = observeHoldings.holding(id: id).map { .edit($0) } ?? .add(coinID: nil)
+        case .addTransaction(let coinID, let type):
+            mode = .add(coinID: coinID, type: type)
+        case .editTransaction(let id):
+            mode = observeTransactions.transaction(id: id).map { .edit($0) } ?? .add(coinID: nil, type: .buy)
+        case .signIn:
+            mode = .add(coinID: nil, type: .buy)
         }
 
-        return HoldingEditorViewModel(
+        return TransactionEditorViewModel(
             mode: mode,
             observeCoins: observeCoins,
             observeQuotes: observeQuotes,
-            observeSettings: observeSettings,
-            addHolding: addHolding,
-            updateHolding: updateHolding
+            observeTransactions: observeTransactions,
+            observeCurrency: observeDisplayCurrency,
+            saveTransaction: saveTransaction
         )
+    }
+
+    func makeSignInViewModel() -> SignInViewModel {
+        SignInViewModel(auth: authRepository)
     }
 
     // MARK: - Lifecycle
@@ -213,6 +305,9 @@ final class AppEnvironment {
     /// from there.
     func resumeLiveUpdates() {
         marketRepository.startLiveUpdates()
+        // Phase 7A: today's rates, and anything saved while the app was away goes to the account.
+        Task { await fxRepository.refreshLatest() }
+        syncEngine.requestSync()
     }
 
     func pauseLiveUpdates() {
@@ -222,25 +317,34 @@ final class AppEnvironment {
     func makeSettingsViewModel() -> SettingsViewModel {
         SettingsViewModel(
             observeSettings: observeSettings,
+            observeCurrency: observeDisplayCurrency,
             updateCurrency: updateCurrency,
             updateInterval: updateInterval,
-            updateTheme: updateTheme
+            updateTheme: updateTheme,
+            session: authSession,
+            sync: syncEngine,
+            auth: authRepository
         )
     }
 
     // MARK: - Graphs
 
-    /// The graph the shipping app runs on.
+    /// The graph the shipping app runs on: the API, the Keychain, the real defaults.
     static func live() -> AppEnvironment {
-        AppEnvironment()
+        AppEnvironment(
+            tokenStore: KeychainTokenStore(),
+            accountStore: UserDefaultsAccountStore(),
+            syncDefaults: .standard
+        )
     }
 
-    /// The graph previews and tests run on: no simulated latency so a canvas renders
-    /// content instead of a skeleton, and an in-memory store so a preview never writes to
-    /// the real watchlist.
+    /// The graph previews and tests run on: the bundled market with no simulated latency (so a canvas renders
+    /// content instead of a skeleton), an in-memory store so a preview never writes to the real watchlist, and
+    /// nobody signed in.
     static func preview() -> AppEnvironment {
         AppEnvironment(
             marketService: FakeMarketService(latency: .zero),
+            accountService: OfflineAccountService(),
             modelContainer: (try? PersistenceController.makeContainer(inMemory: true))
                 ?? PersistenceController.makeAppContainer(),
             // A preview that wrote to the real defaults would change the running app's

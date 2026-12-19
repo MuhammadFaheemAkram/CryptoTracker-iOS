@@ -8,23 +8,6 @@
 import Combine
 import Foundation
 
-/// Which slice of history the chart is showing.
-enum ChartRange: String, CaseIterable, Identifiable, Sendable {
-    /// Ticks accumulated since the screen opened. Grows while you watch it.
-    case live
-    /// The seeded seven-day series. Full from the moment the screen appears.
-    case week
-
-    var id: String { rawValue }
-
-    var title: String {
-        switch self {
-        case .live: "Live"
-        case .week: "7D"
-        }
-    }
-}
-
 /// Everything the detail screen renders.
 struct CoinDetail: Equatable {
     let coin: Coin
@@ -32,6 +15,14 @@ struct CoinDetail: Equatable {
     let direction: PriceDirection
     let isWatched: Bool
     let history: TickHistory
+}
+
+/// Phase 7A: where the selected range's history stands.
+enum ChartLoadState: Equatable {
+    case loading
+    /// In USD, oldest first, closed buckets only.
+    case loaded([PricePoint])
+    case failed(AppError)
 }
 
 enum CoinDetailState: Equatable {
@@ -62,8 +53,14 @@ final class CoinDetailViewModel {
     let coinID: String
 
     private(set) var state: CoinDetailState = .loading
-    private(set) var currency: Currency
-    var range: ChartRange = .live
+    private(set) var currency: DisplayCurrency
+    /// Phase 7A: each range is the server's chart; changing it loads that range.
+    var range: ChartRange = .live {
+        didSet { if range != oldValue { loadChart() } }
+    }
+    private(set) var chartState: ChartLoadState = .loading
+    /// Phase 7A: how much of this coin the person holds (from the ledger), nil when none.
+    private(set) var heldAmount: Decimal?
 
     /// A failed star, surfaced as a transient alert.
     var actionError: AppError?
@@ -71,8 +68,11 @@ final class CoinDetailViewModel {
     private let observeCoins: ObserveCoinsUseCase
     private let observeQuotes: ObserveQuotesUseCase
     private let observeWatchlist: ObserveWatchlistUseCase
-    private let observeSettings: ObserveSettingsUseCase
+    private let observeCurrency: ObserveDisplayCurrencyUseCase
+    private let observeTransactions: ObserveTransactionsUseCase
     private let toggleWatch: ToggleWatchUseCase
+    private let repository: MarketRepository
+    private var chartTask: Task<Void, Never>?
     private let historyCapacity: Int
     private let scheduler: DispatchQueue
 
@@ -83,8 +83,10 @@ final class CoinDetailViewModel {
         observeCoins: ObserveCoinsUseCase,
         observeQuotes: ObserveQuotesUseCase,
         observeWatchlist: ObserveWatchlistUseCase,
-        observeSettings: ObserveSettingsUseCase,
+        observeCurrency: ObserveDisplayCurrencyUseCase,
+        observeTransactions: ObserveTransactionsUseCase,
         toggleWatch: ToggleWatchUseCase,
+        repository: MarketRepository,
         historyCapacity: Int = 60,
         scheduler: DispatchQueue = .main
     ) {
@@ -92,12 +94,15 @@ final class CoinDetailViewModel {
         self.observeCoins = observeCoins
         self.observeQuotes = observeQuotes
         self.observeWatchlist = observeWatchlist
-        self.observeSettings = observeSettings
+        self.observeCurrency = observeCurrency
+        self.observeTransactions = observeTransactions
         self.toggleWatch = toggleWatch
-        self.currency = observeSettings.current.currency
+        self.repository = repository
+        self.currency = observeCurrency.current
         self.historyCapacity = historyCapacity
         self.scheduler = scheduler
         bind()
+        loadChart()
     }
 
     // MARK: - Derived view data
@@ -107,20 +112,50 @@ final class CoinDetailViewModel {
         return nil
     }
 
-    /// The points the chart plots for the selected range.
+    /// The points the chart plots for the selected range, in the display currency: the server's closed
+    /// buckets, then the live prices after the last one (for Live, every tick since the screen opened; for
+    /// the others, the current price), because the last bucket is up to one bucket old.
     var chartPoints: [PricePoint] {
-        guard let detail else { return [] }
-        switch range {
-        case .live:
-            return detail.history.points
-        case .week:
-            return Self.weeklyPoints(from: detail.coin.sparkline, endingAt: detail.quote.updatedAt)
+        guard let detail, case .loaded(let history) = chartState else { return [] }
+        let live = range == .live ? detail.history.points : [PricePoint(date: detail.quote.updatedAt, price: detail.quote.price)]
+        return Self.joined(history: history, live: live).map {
+            PricePoint(date: $0.date, price: currency.fromUSD($0.price))
         }
     }
 
-    /// True while the live range has too few ticks to draw a line.
-    var isCollectingTicks: Bool {
-        range == .live && (detail?.history.isPlottable == false)
+    /// True while the selected range is on its way and nothing can be drawn yet.
+    var isLoadingChart: Bool {
+        chartState == .loading
+    }
+
+    var chartError: AppError? {
+        if case .failed(let error) = chartState { return error }
+        return nil
+    }
+
+    func retryChart() {
+        loadChart()
+    }
+
+    /// Loads the selected range. A range picked while another is loading cancels the older request: its
+    /// answer must never land on the newer range's chart.
+    private func loadChart() {
+        chartTask?.cancel()
+        chartState = .loading
+        let range = self.range
+        let coinID = self.coinID
+        chartTask = Task { [weak self, repository] in
+            do {
+                let points = try await repository.loadChart(coinID: coinID, range: range)
+                guard !Task.isCancelled else { return }
+                self?.chartState = .loaded(points)
+            } catch is CancellationError {
+                // A newer range took over.
+            } catch {
+                guard !Task.isCancelled else { return }
+                self?.chartState = .failed(error as? AppError ?? .network)
+            }
+        }
     }
 
     // MARK: - Intents
@@ -164,9 +199,9 @@ final class CoinDetailViewModel {
             observeCoins.execute(),
             stream,
             observeWatchlist.execute(),
-            observeSettings.currency()
+            observeCurrency.execute()
         )
-        .map { coins, stream, watchlist, currency -> (CoinDetailState, Currency) in
+        .map { coins, stream, watchlist, currency -> (CoinDetailState, DisplayCurrency) in
             guard
                 let coin = coins.first(where: { $0.id == coinID }),
                 let quote = stream.snapshot.quotes[coinID]
@@ -195,30 +230,27 @@ final class CoinDetailViewModel {
             self?.state = state
         }
         .store(in: &cancellables)
+
+        observeTransactions.execute()
+            .map { transactions -> Decimal? in
+                let mine = transactions.filter { $0.coinID == coinID }
+                let entries = PortfolioCalculator.entries(mine, rates: .empty, currency: .usd).entries
+                guard let amount = (try? Ledger.replay(entries))?.first?.amount, amount > 0 else { return nil }
+                return amount
+            }
+            .removeDuplicates()
+            .receive(on: scheduler)
+            .sink { [weak self] amount in self?.heldAmount = amount }
+            .store(in: &cancellables)
     }
 
     // MARK: - Pure helpers
 
-    /// Spreads the seeded 7-day series across real timestamps so it can share an axis with
-    /// live ticks.
-    ///
-    /// The seed carries prices without times — 24 evenly spaced samples over a week is what
-    /// they represent, so that is what they are given.
-    nonisolated static func weeklyPoints(
-        from sparkline: [Double],
-        endingAt end: Date,
-        span: TimeInterval = 7 * 24 * 3600
-    ) -> [PricePoint] {
-        guard sparkline.count > 1 else {
-            return sparkline.map { PricePoint(date: end, price: Decimal($0)) }
-        }
-
-        let step = span / Double(sparkline.count - 1)
-        return sparkline.enumerated().map { index, value in
-            PricePoint(
-                date: end.addingTimeInterval(-span + Double(index) * step),
-                price: Decimal(value)
-            )
-        }
+    /// The server's history, then only the live points newer than its last bucket (an older tick would draw
+    /// the line backwards in time).
+    nonisolated static func joined(history: [PricePoint], live: [PricePoint]) -> [PricePoint] {
+        guard let last = history.last?.date else { return live }
+        return history + live.filter { $0.date > last }
     }
+
 }

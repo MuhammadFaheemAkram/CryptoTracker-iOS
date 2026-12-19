@@ -30,15 +30,17 @@ final class DefaultMarketRepository: MarketRepository {
     // MARK: - One-shot load
 
     func loadSeed() async throws -> MarketSeed {
-        let dtos = try await service.coins()
-        let seed = try CoinMapper.seed(from: dtos)
+        // Phase 7A: the API's catalogue, each coin with its latest quote.
+        let seed = CoinMapper.seed(from: try await service.coins())
+        // An empty catalogue is a server that isn't ready (not seeded yet), not "the market has no coins".
+        guard !seed.coins.isEmpty else { throw AppError.decoding }
 
         // Seeding here rather than at the call site means every path that loads the market
         // also starts the stream from the right prices — there is no way to end up with a
         // list showing one set of numbers and a ticker moving another.
         ticker.seed(seed.quotes)
 
-        index = Dictionary(uniqueKeysWithValues: seed.coins.map { ($0.id, $0) })
+        index = Dictionary(seed.coins.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         coinsSubject.send(seed.coins)
 
         return seed
@@ -63,4 +65,10 @@ final class DefaultMarketRepository: MarketRepository {
     func stopLiveUpdates() { ticker.stop() }
 
     func setInterval(_ interval: TickInterval) { ticker.setInterval(interval) }
+
+    // MARK: - History (Phase 7A)
+
+    func loadChart(coinID: String, range: ChartRange) async throws -> [PricePoint] {
+        CoinMapper.chartPoints(from: try await service.chart(coinID: coinID, range: range))
+    }
 }

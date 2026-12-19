@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- Phase 7A: the API's address, from CRYPTOTRACKER_API_BASE_URL in Config/CryptoTracker.xcconfig. Read by
+	     APIConfiguration. Kept outside the synced CryptoTracker folder: a plist inside it would be copied into
+	     the app as a resource AND used as the Info.plist, which Xcode refuses. -->
+	<key>CryptoTrackerAPIBaseURL</key>
+	<string>$(CRYPTOTRACKER_API_BASE_URL)</string>
+	<!-- Plain HTTP only to local addresses (the Compose stack on this Mac, or the Mac's LAN address). A real
+	     server is HTTPS, which needs no exception. -->
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+	</dict>
+</dict>
+</plist>

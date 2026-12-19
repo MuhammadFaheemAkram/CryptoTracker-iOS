@@ -27,6 +27,12 @@ enum AppError: LocalizedError, Equatable, Sendable {
     case validation(String)
     /// Anything unclassified — always paired with a message for the log.
     case unknown(String)
+    /// Phase 7A: the server answered, and said no. `message` is the server's own sentence for people
+    /// ("Not enough bitcoin: you held 0.5 on 3 Dec"), `code` is for code (`INSUFFICIENT_BALANCE`).
+    case server(message: String, code: String, statusCode: Int)
+    /// Phase 7A: the refresh token was refused (expired, revoked, or the account was disabled). The app has
+    /// already signed out; the person signs in again to keep syncing.
+    case sessionExpired
 
     var errorDescription: String? {
         switch self {
@@ -44,7 +50,28 @@ enum AppError: LocalizedError, Equatable, Sendable {
             message
         case .unknown:
             "Something went wrong"
+        case .server(let message, _, _):
+            message
+        case .sessionExpired:
+            "Your session ended"
         }
+    }
+
+    /// Phase 7A: worth trying again later (no connection, the server busy or down, a rate limit), as opposed
+    /// to a refusal that will be the same every time. The sync keeps a change for the next attempt only in
+    /// the first case; Android's `ApiException.isTemporary`.
+    var isTemporary: Bool {
+        switch self {
+        case .network: true
+        case .server(_, _, let status): status == 408 || status == 429 || status >= 500
+        default: false
+        }
+    }
+
+    /// The HTTP status of a server refusal, if this is one.
+    var httpStatus: Int? {
+        if case .server(_, _, let status) = self { return status }
+        return nil
     }
 
     var recoverySuggestion: String? {
@@ -63,6 +90,10 @@ enum AppError: LocalizedError, Equatable, Sendable {
             nil
         case .unknown:
             "Try again in a moment."
+        case .server:
+            nil
+        case .sessionExpired:
+            "Sign in again to keep syncing."
         }
     }
 
@@ -76,6 +107,8 @@ enum AppError: LocalizedError, Equatable, Sendable {
         case .persistence: "externaldrive.badge.exclamationmark"
         case .validation: "exclamationmark.bubble"
         case .unknown: "exclamationmark.triangle"
+        case .server: "exclamationmark.icloud"
+        case .sessionExpired: "person.crop.circle.badge.exclamationmark"
         }
     }
 }

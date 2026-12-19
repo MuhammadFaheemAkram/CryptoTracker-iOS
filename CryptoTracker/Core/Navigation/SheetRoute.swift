@@ -7,25 +7,21 @@
 
 import Foundation
 
-/// Every modal the app can present, as data.
-///
-/// Separate from `Route` because a sheet is not a push: it has no stack, no back button and
-/// no per-tab history. Modelling both as one enum would mean every destination switch had
-/// to handle cases that can never reach it.
-///
-/// `Identifiable` so SwiftUI's `sheet(item:)` can drive presentation from an optional —
-/// which makes "which sheet is showing" a single value rather than a set of booleans that
-/// can all be true at once.
+/// Every modal sheet the app presents, presented from the root (so any tab can ask for one).
 enum SheetRoute: Identifiable, Hashable, Sendable {
-    /// Add a holding. A coin id pre-selects it — the path in from Coin Detail.
-    case addHolding(coinID: String?)
-    /// Edit an existing holding.
-    case editHolding(id: UUID)
+    /// Phase 7A: record a buy, sale or transfer. A coin id pre-selects it — the path in from Coin Detail and
+    /// from a coin's history.
+    case addTransaction(coinID: String?, type: TransactionType)
+    /// Phase 7A: edit an existing transaction.
+    case editTransaction(id: UUID)
+    /// Phase 7A: sign in or create an account.
+    case signIn
 
     var id: String {
         switch self {
-        case .addHolding(let coinID): "add-\(coinID ?? "any")"
-        case .editHolding(let id): "edit-\(id.uuidString)"
+        case .addTransaction(let coinID, let type): "add-\(coinID ?? "any")-\(type.rawValue)"
+        case .editTransaction(let id): "edit-\(id.uuidString)"
+        case .signIn: "sign-in"
         }
     }
 }

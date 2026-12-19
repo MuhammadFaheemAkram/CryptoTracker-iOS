@@ -25,9 +25,8 @@ struct PortfolioViewModelTests {
         let model = PortfolioViewModel(
             observeCoins: ObserveCoinsUseCase(repository: market),
             observeQuotes: ObserveQuotesUseCase(repository: market),
-            observeHoldings: ObserveHoldingsUseCase(repository: portfolio),
-            observeSettings: ObserveSettingsUseCase(repository: makeTestSettingsStore()),
-            removeHolding: RemoveHoldingUseCase(repository: portfolio)
+            observeTransactions: ObserveTransactionsUseCase(repository: portfolio),
+            observeCurrency: makeCurrencyUseCase(settings: makeTestSettingsStore())
         )
         return (model, market, portfolio, container)
     }
@@ -40,13 +39,13 @@ struct PortfolioViewModelTests {
         #expect(model.state == .empty)
     }
 
-    @Test("Adding a holding produces a valued position")
+    @Test("A purchase produces a valued position")
     func holdingBecomesPosition() async throws {
         let (model, market, portfolio, container) = try makeEnvironment()
         defer { _ = container }
 
         _ = try await market.loadSeed()
-        try portfolio.add(Holding(coinID: "bitcoin", amount: 2, buyPrice: 30_000))
+        try portfolio.save(.fixture(coinID: "bitcoin", amount: 2, price: 30_000))
 
         #expect(await waitUntil { !model.state.valuation.isEmpty })
         let valuation = model.state.valuation
@@ -61,7 +60,7 @@ struct PortfolioViewModelTests {
         defer { _ = container }
 
         _ = try await market.loadSeed()
-        try portfolio.add(Holding(coinID: "bitcoin", amount: 2, buyPrice: 30_000))
+        try portfolio.save(.fixture(coinID: "bitcoin", amount: 2, price: 30_000))
         #expect(await waitUntil { !model.state.valuation.isEmpty })
 
         market.move("bitcoin", to: Decimal(string: "70000")!)
@@ -71,34 +70,34 @@ struct PortfolioViewModelTests {
         #expect(model.state.valuation.positions.first?.direction == .up)
     }
 
-    @Test("Editing a holding revalues without a price change")
+    @Test("Editing a transaction revalues without a price change")
     func editRevalues() async throws {
         let (model, market, portfolio, container) = try makeEnvironment()
         defer { _ = container }
 
         _ = try await market.loadSeed()
-        let holding = Holding(coinID: "bitcoin", amount: 1, buyPrice: 30_000)
-        try portfolio.add(holding)
+        let holding = Transaction.fixture(coinID: "bitcoin", amount: 1, price: 30_000)
+        try portfolio.save(holding)
         #expect(await waitUntil { !model.state.valuation.isEmpty })
 
         var doubled = holding
         doubled.amount = 2
-        try portfolio.update(doubled)
+        try portfolio.save(doubled)
 
         #expect(await waitUntil { model.state.valuation.totalValue == Decimal(string: "134481.00")! })
     }
 
-    @Test("Removing the last holding returns the screen to its empty state")
+    @Test("Deleting the last transaction returns the screen to its empty state")
     func removingLastEmpties() async throws {
         let (model, market, portfolio, container) = try makeEnvironment()
         defer { _ = container }
 
         _ = try await market.loadSeed()
-        let holding = Holding(coinID: "bitcoin", amount: 1, buyPrice: 100)
-        try portfolio.add(holding)
+        let holding = Transaction.fixture(coinID: "bitcoin", amount: 1, price: 100)
+        try portfolio.save(holding)
         #expect(await waitUntil { !model.state.valuation.isEmpty })
 
-        model.remove(id: holding.id)
+        try portfolio.delete(id: holding.id)
 
         #expect(await waitUntil { model.state == .empty })
     }
@@ -109,8 +108,8 @@ struct PortfolioViewModelTests {
         defer { _ = container }
 
         _ = try await market.loadSeed()
-        try portfolio.add(Holding(coinID: "bitcoin", amount: 1, buyPrice: 1))
-        try portfolio.add(Holding(coinID: "solana", amount: 10, buyPrice: 1))
+        try portfolio.save(.fixture(coinID: "bitcoin", amount: 1, price: 1))
+        try portfolio.save(.fixture(coinID: "solana", amount: 10, price: 1))
         #expect(await waitUntil { model.state.valuation.positions.count == 2 })
 
         let valuation = model.state.valuation
@@ -127,9 +126,9 @@ struct PortfolioViewModelTests {
         defer { _ = container }
 
         _ = try await market.loadSeed()
-        try portfolio.add(Holding(coinID: "aptos", amount: 1, buyPrice: 1))       // ~$8
-        try portfolio.add(Holding(coinID: "bitcoin", amount: 1, buyPrice: 1))     // ~$67k
-        try portfolio.add(Holding(coinID: "solana", amount: 1, buyPrice: 1))      // ~$149
+        try portfolio.save(.fixture(coinID: "aptos", amount: 1, price: 1))       // ~$8
+        try portfolio.save(.fixture(coinID: "bitcoin", amount: 1, price: 1))     // ~$67k
+        try portfolio.save(.fixture(coinID: "solana", amount: 1, price: 1))      // ~$149
 
         #expect(await waitUntil { model.state.valuation.positions.count == 3 })
         #expect(model.state.valuation.positions.map(\.coin.id) == ["bitcoin", "solana", "aptos"])
@@ -141,8 +140,8 @@ struct PortfolioViewModelTests {
         defer { _ = container }
 
         _ = try await market.loadSeed()
-        try portfolio.add(Holding(coinID: "solana", amount: 1, buyPrice: 1))
-        try portfolio.add(Holding(coinID: "aptos", amount: 1, buyPrice: 1))
+        try portfolio.save(.fixture(coinID: "solana", amount: 1, price: 1))
+        try portfolio.save(.fixture(coinID: "aptos", amount: 1, price: 1))
         #expect(await waitUntil { model.state.valuation.positions.count == 2 })
         #expect(model.state.valuation.positions.first?.coin.id == "solana")
 
@@ -158,8 +157,8 @@ struct PortfolioViewModelTests {
         defer { _ = container }
 
         _ = try await market.loadSeed()
-        try portfolio.add(Holding(coinID: "bitcoin", amount: 1, buyPrice: 1))
-        try portfolio.add(Holding(coinID: "solana", amount: 1, buyPrice: 1))
+        try portfolio.save(.fixture(coinID: "bitcoin", amount: 1, price: 1))
+        try portfolio.save(.fixture(coinID: "solana", amount: 1, price: 1))
         #expect(await waitUntil { model.state.valuation.positions.count == 2 })
 
         let slices = model.state.valuation.allocationSlices()
@@ -167,8 +166,8 @@ struct PortfolioViewModelTests {
         #expect(abs(slices.reduce(0.0) { $0 + $1.percentage } - 100) < 0.001)
     }
 
-    @Test("Changing the currency reformats without disturbing the valuation")
-    func currencyChangeKeepsValues() async throws {
+    @Test("Changing the currency converts the valuation at today's rate")
+    func currencyChangeConverts() async throws {
         let container = try PersistenceController.makeContainer(inMemory: true)
         let portfolio = SwiftDataPortfolioRepository(container: container)
         let market = StubMarketRepository()
@@ -177,20 +176,48 @@ struct PortfolioViewModelTests {
         let model = PortfolioViewModel(
             observeCoins: ObserveCoinsUseCase(repository: market),
             observeQuotes: ObserveQuotesUseCase(repository: market),
-            observeHoldings: ObserveHoldingsUseCase(repository: portfolio),
-            observeSettings: ObserveSettingsUseCase(repository: settings),
-            removeHolding: RemoveHoldingUseCase(repository: portfolio)
+            observeTransactions: ObserveTransactionsUseCase(repository: portfolio),
+            observeCurrency: makeCurrencyUseCase(settings: settings)
         )
 
         _ = try await market.loadSeed()
-        try portfolio.add(Holding(coinID: "bitcoin", amount: 1, buyPrice: 1))
+        try portfolio.save(.fixture(coinID: "bitcoin", amount: 1, price: 1))
         #expect(await waitUntil { !model.state.valuation.isEmpty })
         let before = model.state.valuation.totalValue
 
         settings.setCurrency(.gbp)
 
-        #expect(await waitUntil { model.currency == .gbp })
-        // Only the formatting changes; the app holds one price series, not one per fiat.
-        #expect(model.state.valuation.totalValue == before)
+        #expect(await waitUntil { model.currency.currency == .gbp })
+        // Phase 7A: really converted (1 USD = 0.8 GBP in the stub rates), not the dollar figure relabelled.
+        #expect(model.state.valuation.totalValue == before * Decimal(string: "0.8")!)
+        #expect(model.state.valuation.currency.code == "GBP")
+    }
+
+    @Test("A chosen currency without a rate yet shows dollars and says so")
+    func missingRateFallsBack() async throws {
+        let container = try PersistenceController.makeContainer(inMemory: true)
+        let portfolio = SwiftDataPortfolioRepository(container: container)
+        let market = StubMarketRepository()
+        let model = PortfolioViewModel(
+            observeCoins: ObserveCoinsUseCase(repository: market),
+            observeQuotes: ObserveQuotesUseCase(repository: market),
+            observeTransactions: ObserveTransactionsUseCase(repository: portfolio),
+            observeCurrency: makeCurrencyUseCase(settings: makeTestSettingsStore(currency: .eur), fx: StubFxRepository())
+        )
+
+        #expect(model.currency.isFallback)
+        #expect(model.currency.code == "USD")
+    }
+
+    @Test("Pending transactions are counted for the footer")
+    func pendingCounted() async throws {
+        let (model, market, portfolio, container) = try makeEnvironment()
+        defer { _ = container }
+        _ = try await market.loadSeed()
+
+        try portfolio.save(.fixture(coinID: "bitcoin"))
+        try portfolio.storeServerCopy(.fixture(coinID: "solana"))
+
+        #expect(await waitUntil { model.pendingCount == 1 })
     }
 }

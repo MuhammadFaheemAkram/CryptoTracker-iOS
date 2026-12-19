@@ -10,236 +10,226 @@ import Foundation
 import Testing
 @testable import CryptoTracker
 
-/// Plays back a scripted list of drifts, then zero — so a test can say "move it hard once,
-/// then leave it alone" without reaching for randomness.
+/// A scripted server: each poll returns the next answer (the last one repeats), and counts the calls.
 @MainActor
-private final class DriftSequence {
-    private var values: [Double]
-    private var index = 0
+private final class ScriptedQuotes {
+    var answers: [(seq: Int64, quotes: [String: Quote])]
+    var failure: AppError?
+    private(set) var calls = 0
+    /// When set, a poll waits for `release()` before answering: lets a test overlap two polls.
+    var holdNext = false
+    private var held: CheckedContinuation<Void, Never>?
 
-    init(_ values: [Double]) { self.values = values }
+    init(_ answers: [(seq: Int64, quotes: [String: Quote])]) {
+        self.answers = answers
+    }
 
-    func next() -> Double {
-        defer { index += 1 }
-        return index < values.count ? values[index] : 0
+    func fetch() async throws -> (seq: Int64, quotes: [String: Quote]) {
+        calls += 1
+        if holdNext {
+            holdNext = false
+            await withCheckedContinuation { held = $0 }
+        }
+        if let failure { throw failure }
+        let index = min(calls - 1, answers.count - 1)
+        return answers[index]
+    }
+
+    func release() {
+        held?.resume()
+        held = nil
     }
 }
 
-/// The ticker is the app's only source of live truth, so its contract is worth pinning
-/// precisely: replay on subscribe, move on tick, stay stopped when stopped.
+/// The ticker is the app's only source of live prices, so its contract is pinned precisely: replay on
+/// subscribe, one poll per pulse, never backwards, stay stopped when stopped (Phase 7A: it polls the API's
+/// `/v1/market/quotes` instead of inventing prices).
 ///
-/// No test here waits for a real timer. `tickPublisher` is injected, so a `PassthroughSubject`
-/// plays the part of the clock and the suite runs in milliseconds.
+/// No test here waits for a real timer. `tickPublisher` is injected, so a `PassthroughSubject` plays the part
+/// of the clock, and `refresh()` runs one poll directly.
 @Suite("Price ticker", .serialized)
 @MainActor
 struct PriceTickerTests {
 
-    private func seed(
-        price: Decimal = 100,
-        change: Double = 0,
-        id: String = "bitcoin"
-    ) -> [String: Quote] {
-        [id: Quote.fixture(coinID: id, price: price, change24hPct: change)]
+    private func quote(_ price: Decimal, at seconds: TimeInterval = 10, id: String = "bitcoin") -> [String: Quote] {
+        [id: Quote.fixture(coinID: id, price: price, updatedAt: Date(timeIntervalSince1970: seconds))]
+    }
+
+    private func ticker(
+        seed: [String: Quote] = [:],
+        interval: TickInterval = .standard,
+        server: ScriptedQuotes,
+        pulse: PassthroughSubject<Void, Never> = PassthroughSubject()
+    ) -> PriceTicker {
+        PriceTicker(
+            seed: seed,
+            interval: interval,
+            fetch: { try await server.fetch() },
+            tickPublisher: { _ in pulse.eraseToAnyPublisher() }
+        )
     }
 
     // MARK: - Publishing
 
     @Test("Subscribing replays the current snapshot immediately")
-    func replaysOnSubscribe() async {
+    func replaysOnSubscribe() {
         // A CurrentValueSubject, not a PassthroughSubject: a screen appearing mid-session
-        // must not wait up to five seconds for its first price.
-        let ticker = PriceTicker(seed: seed(price: 100))
+        // must not wait for the next poll for its first price.
+        let ticker = ticker(seed: quote(100), server: ScriptedQuotes([(1, [:])]))
         let probe = PublisherProbe(ticker.quotes)
 
         #expect(probe.count == 1)
         #expect(probe.last?["bitcoin"]?.price == 100)
     }
 
-    @Test("Seeding republishes the new market")
-    func seedingRepublishes() {
-        let ticker = PriceTicker(seed: [:])
+    @Test("Seeding publishes the catalogue's prices at once")
+    func seedingPublishes() {
+        let ticker = ticker(server: ScriptedQuotes([(1, [:])]))
+        ticker.seed(TestMarket.quotes)
+        #expect(ticker.snapshot.count == TestMarket.quotes.count)
+    }
+
+    @Test("A poll replaces the prices with the server's")
+    func pollReplaces() async {
+        let server = ScriptedQuotes([(5, quote(120, at: 20))])
+        let ticker = ticker(seed: quote(100, at: 10), server: server)
+
+        await ticker.refresh()
+
+        #expect(ticker.snapshot["bitcoin"]?.price == 120)
+        #expect(ticker.lastError == nil)
+    }
+
+    @Test("An answer with an older seq is dropped: prices never go backwards")
+    func olderSeqDropped() {
+        let ticker = ticker(server: ScriptedQuotes([(1, [:])]))
+        ticker.apply(seq: 7, quotes: quote(120, at: 20))
+        ticker.apply(seq: 6, quotes: quote(110, at: 30)) // arrived late
+
+        #expect(ticker.snapshot["bitcoin"]?.price == 120)
+    }
+
+    @Test("A quote older than the one held is ignored, coin by coin")
+    func olderQuoteIgnored() {
+        let ticker = ticker(seed: quote(120, at: 20), server: ScriptedQuotes([(1, [:])]))
+        // The catalogue (seed) is newer than what this poll says for bitcoin, but ethereum is new.
+        var incoming = quote(100, at: 10)
+        incoming["ethereum"] = Quote.fixture(coinID: "ethereum", price: 5, updatedAt: Date(timeIntervalSince1970: 15))
+        ticker.apply(seq: 1, quotes: incoming)
+
+        #expect(ticker.snapshot["bitcoin"]?.price == 120)
+        #expect(ticker.snapshot["ethereum"]?.price == 5)
+    }
+
+    @Test("An answer that changes nothing doesn't republish")
+    func unchangedNotRepublished() {
+        let ticker = ticker(seed: quote(100, at: 10), server: ScriptedQuotes([(1, [:])]))
         let probe = PublisherProbe(ticker.quotes)
 
-        ticker.seed(seed(price: 250))
+        ticker.apply(seq: 1, quotes: quote(100, at: 10))
 
-        #expect(probe.count == 2)
-        #expect(probe.last?["bitcoin"]?.price == 250)
+        #expect(probe.count == 1)
     }
 
-    @Test("An empty market does not emit on tick")
-    func emptyMarketDoesNotEmit() {
-        let ticker = PriceTicker(seed: [:])
-        let probe = PublisherProbe(ticker.quotes)
+    @Test("A failed poll keeps the last prices and records the error")
+    func failureKeepsPrices() async {
+        let server = ScriptedQuotes([(1, [:])])
+        server.failure = .network
+        let ticker = ticker(seed: quote(100), server: server)
 
-        ticker.tick()
+        await ticker.refresh()
 
-        #expect(probe.count == 1)   // just the initial replay
+        #expect(ticker.snapshot["bitcoin"]?.price == 100)
+        #expect(ticker.lastError == .network)
     }
 
-    // MARK: - The walk
+    @Test("The next successful poll clears the error")
+    func successClearsError() async {
+        let server = ScriptedQuotes([(1, quote(130, at: 30))])
+        server.failure = .network
+        let ticker = ticker(seed: quote(100), server: server)
+        await ticker.refresh()
 
-    @Test("A tick moves the price by the drift and stamps the time")
-    func tickMovesPrice() {
-        let ticker = PriceTicker(
-            seed: seed(price: 100),
-            drift: { _, _ in 0.10 }
-        )
-        let before = ticker.snapshot["bitcoin"]!
+        server.failure = nil
+        await ticker.refresh()
 
-        ticker.tick()
-
-        let after = ticker.snapshot["bitcoin"]!
-        #expect(after.price == 110)
-        #expect(after.updatedAt > before.updatedAt)
-    }
-
-    @Test("Prices are clamped above zero however hard they fall")
-    func pricesNeverReachZero() {
-        let ticker = PriceTicker(
-            seed: seed(price: 100),
-            reversionStrength: 0,
-            drift: { _, _ in -0.99 }
-        )
-
-        for _ in 0..<50 { ticker.tick() }
-
-        #expect(ticker.snapshot["bitcoin"]!.price >= Decimal(string: "0.0001")!)
-    }
-
-    @Test("Mean reversion pulls a stretched price back toward its anchor")
-    func meanReversionPullsBack() {
-        // A pure random walk has unbounded variance: a session left running overnight ends
-        // up showing coins at absurd prices. Reversion is what keeps the simulation
-        // plausible — pushed away once, the price drifts back rather than staying there.
-        let drifts = DriftSequence([0.5, 0, 0])
-        let ticker = PriceTicker(
-            seed: seed(price: 100),
-            reversionStrength: 0.5,
-            drift: { _, _ in drifts.next() }
-        )
-
-        ticker.tick()                                   // +50 % → 150
-        let peak = ticker.snapshot["bitcoin"]!.price
-        ticker.tick()                                   // no drift; reversion pulls down
-        let settled = ticker.snapshot["bitcoin"]!.price
-
-        #expect(peak == 150)
-        #expect(settled < peak)
-        #expect(settled > 100)                          // pulled back, not snapped back
-    }
-
-    // MARK: - 24h change
-
-    @Test("24h change is recomputed from the baseline, never accumulated")
-    func change24hUsesBaseline() {
-        // Seeded at 100 with +10 %, so the implied price 24h ago is 100 ÷ 1.1 ≈ 90.91.
-        // After a +10 % tick the price is 110, which is 21 % above that baseline — not the
-        // 20 % that adding drifts to the running total would report.
-        let ticker = PriceTicker(
-            seed: seed(price: 100, change: 10),
-            reversionStrength: 0,
-            drift: { _, _ in 0.10 }
-        )
-
-        ticker.tick()
-
-        let change = ticker.snapshot["bitcoin"]!.change24hPct
-        #expect(abs(change - 21) < 0.001)
-    }
-
-    @Test("Repeated ticks do not let the 24h figure run away")
-    func change24hDoesNotCompoundIncorrectly() {
-        let ticker = PriceTicker(
-            seed: seed(price: 100, change: 0),
-            reversionStrength: 0,
-            drift: { _, _ in 0.01 }
-        )
-
-        for _ in 0..<10 { ticker.tick() }
-
-        // Baseline is 100 (seeded at 0 % change); ten +1 % ticks compound to 110.46…
-        let quote = ticker.snapshot["bitcoin"]!
-        let expected = (quote.price.doubleValue / 100 - 1) * 100
-        #expect(abs(quote.change24hPct - expected) < 0.001)
-    }
-
-    @Test("A flat market keeps its seeded 24h change")
-    func flatMarketKeepsChange() {
-        let ticker = PriceTicker(
-            seed: seed(price: 100, change: 2.5),
-            reversionStrength: 0,
-            drift: { _, _ in 0 }
-        )
-
-        ticker.tick()
-
-        #expect(abs(ticker.snapshot["bitcoin"]!.change24hPct - 2.5) < 0.001)
+        #expect(ticker.lastError == nil)
+        #expect(ticker.snapshot["bitcoin"]?.price == 130)
     }
 
     // MARK: - Lifecycle
 
-    @Test("Starting subscribes to the tick pulse and emits on each one")
-    func startEmitsOnEachPulse() {
+    @Test("Starting polls at once, then once per pulse")
+    func startPollsOnEachPulse() async {
         let pulse = PassthroughSubject<Void, Never>()
-        let ticker = PriceTicker(
-            seed: seed(price: 100),
-            drift: { _, _ in 0.01 },
-            tickPublisher: { _ in pulse.eraseToAnyPublisher() }
-        )
-        let probe = PublisherProbe(ticker.quotes)
+        let server = ScriptedQuotes([(1, quote(101, at: 11)), (2, quote(102, at: 12)), (3, quote(103, at: 13))])
+        let ticker = ticker(seed: quote(100), server: server, pulse: pulse)
 
         ticker.start()
+        #expect(await waitUntil { ticker.snapshot["bitcoin"]?.price == 101 })
         pulse.send()
+        #expect(await waitUntil { ticker.snapshot["bitcoin"]?.price == 102 })
         pulse.send()
+        #expect(await waitUntil { ticker.snapshot["bitcoin"]?.price == 103 })
 
         #expect(ticker.isRunning)
-        #expect(probe.count == 3)   // initial replay + two ticks
+        #expect(server.calls == 3)
     }
 
-    @Test("Stopping halts emissions")
-    func stopHaltsEmissions() {
+    @Test("A pulse while a poll is on its way doesn't start a second one")
+    func noOverlappingPolls() async {
         let pulse = PassthroughSubject<Void, Never>()
-        let ticker = PriceTicker(
-            seed: seed(price: 100),
-            drift: { _, _ in 0.01 },
-            tickPublisher: { _ in pulse.eraseToAnyPublisher() }
-        )
-        let probe = PublisherProbe(ticker.quotes)
+        let server = ScriptedQuotes([(1, quote(101, at: 11))])
+        server.holdNext = true
+        let ticker = ticker(server: server, pulse: pulse)
+
+        ticker.start()                 // poll 1, held by the server
+        #expect(await waitUntil { server.calls == 1 })
+        pulse.send()
+        pulse.send()                   // skipped: poll 1 is still in flight
+
+        #expect(server.calls == 1)
+        server.release()
+        #expect(await waitUntil { ticker.snapshot["bitcoin"]?.price == 101 })
+    }
+
+    @Test("Stopping halts polling")
+    func stopHaltsPolling() async {
+        let pulse = PassthroughSubject<Void, Never>()
+        let server = ScriptedQuotes([(1, quote(101, at: 11))])
+        let ticker = ticker(server: server, pulse: pulse)
 
         ticker.start()
-        pulse.send()
+        #expect(await waitUntil { ticker.snapshot["bitcoin"] != nil })
         ticker.stop()
         pulse.send()
         pulse.send()
 
         #expect(!ticker.isRunning)
-        #expect(probe.count == 2)   // initial replay + the one tick before stopping
+        #expect(server.calls == 1)
     }
 
     @Test("A paused interval refuses to start")
     func pausedIntervalDoesNotStart() {
         let pulse = PassthroughSubject<Void, Never>()
-        let ticker = PriceTicker(
-            seed: seed(price: 100),
-            interval: .paused,
-            tickPublisher: { _ in pulse.eraseToAnyPublisher() }
-        )
-        let probe = PublisherProbe(ticker.quotes)
+        let server = ScriptedQuotes([(1, quote(101))])
+        let ticker = ticker(seed: quote(100), interval: .paused, server: server, pulse: pulse)
 
         ticker.start()
         pulse.send()
 
         #expect(!ticker.isRunning)
-        #expect(probe.count == 1)
+        #expect(server.calls == 0)
     }
 
     @Test("Changing the interval restarts a running ticker at the new cadence")
     func settingIntervalRestarts() {
         var requestedSeconds: [TimeInterval] = []
         let pulse = PassthroughSubject<Void, Never>()
+        let server = ScriptedQuotes([(1, [:])])
         let ticker = PriceTicker(
-            seed: seed(price: 100),
             interval: .standard,
+            fetch: { try await server.fetch() },
             tickPublisher: { seconds in
                 requestedSeconds.append(seconds)
                 return pulse.eraseToAnyPublisher()
@@ -255,28 +245,12 @@ struct PriceTickerTests {
 
     @Test("Setting the interval to paused stops a running ticker")
     func settingPausedStops() {
-        let pulse = PassthroughSubject<Void, Never>()
-        let ticker = PriceTicker(
-            seed: seed(price: 100),
-            tickPublisher: { _ in pulse.eraseToAnyPublisher() }
-        )
+        let ticker = ticker(server: ScriptedQuotes([(1, [:])]))
 
         ticker.start()
         #expect(ticker.isRunning)
 
         ticker.setInterval(.paused)
         #expect(!ticker.isRunning)
-    }
-
-    @Test("Every coin moves on a tick, not just the first")
-    func everyCoinMoves() {
-        let ticker = PriceTicker(seed: TestMarket.quotes, drift: { _, _ in 0.10 })
-        let before = ticker.snapshot
-
-        ticker.tick()
-
-        for (id, quote) in ticker.snapshot {
-            #expect(quote.price > before[id]!.price, "\(id) did not move")
-        }
     }
 }

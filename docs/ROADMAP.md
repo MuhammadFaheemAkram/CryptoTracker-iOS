@@ -1,7 +1,8 @@
 # Roadmap
 
-CryptoTracker is built in six phases, one commit each. A phase ships only when the project
-compiles, its tests pass, and its summary document is written.
+CryptoTracker was built in six phases, one commit each, then connected to its API in 7A/7B.
+A phase ships only when the project compiles, its tests pass, and its summary document is
+written.
 
 ---
 
@@ -121,6 +122,35 @@ preferences as untrusted input, and driving live pipelines from user settings.
 
 ---
 
+## ✅ Phase 7A — The real API (branch `feature/api-binding`)
+
+`feat(api): connect cryptotracker to the real API`
+
+The six phases ran on a fake market. 7A connects the app to the CryptoTracker API
+(`cryptotracker-api`, the 10th backend), with the Android app as the spec:
+
+- The market (catalogue, prices, charts per range, ECB exchange rates) from the server, no
+  account needed; `PriceTicker` polls `/v1/market/quotes` behind the same
+  `CurrentValueSubject`, and never goes back to an older `seq`
+- Real currency conversion, falling back to dollars (and saying so) until a rate is known
+- Holdings become a ledger of transactions (Buy / Sell / Transfer in, fee, currency, date,
+  note), valued with FIFO digit for digit like the server (312 server-made ledgers checked)
+- "Sign in to sync": tokens in the Keychain, a two-way `SyncEngine` over SwiftData (merge
+  at the first sign-in, push, pull), drag-to-reorder sent as the server's
+  `move {afterCoinId}`
+- The server URL from an untracked `Config/Local.xcconfig`
+
+→ [PHASE_7A_SUMMARY.md](PHASE_7A_SUMMARY.md)
+
+---
+
+## ⏳ Phase 7B — Live stream, alerts and push
+
+The WebSocket (`URLSessionWebSocketTask`) behind the same `CurrentValueSubject`, price
+alerts, the notification inbox, and push checked as far as the simulator allows.
+
+---
+
 ## Beyond the six phases
 
 Ideas that would extend the app rather than complete it:
@@ -128,9 +158,7 @@ Ideas that would extend the app rather than complete it:
 - **Price alerts** — `UserNotifications` when a coin crosses a threshold, scheduled with
   `BGTaskScheduler`.
 - **Widgets** — a WidgetKit extension showing watchlist prices.
-- **Real API** — a `URLSessionMarketService` behind the existing protocol, with the ticker
-  becoming a WebSocket stream. The architecture already assumes this is possible; it would
-  be good to prove it.
+- ~~**Real API**~~: done in Phase 7A (and the WebSocket stream in 7B).
 - **Snapshot tests** for the design system.
 - **Localisation** via a string catalog — the formatters are already locale-aware.
 - **Local SPM package** for the design system, turning its "no domain imports" convention

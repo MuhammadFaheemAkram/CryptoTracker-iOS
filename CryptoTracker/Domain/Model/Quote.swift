@@ -18,6 +18,8 @@ struct Quote: Sendable, Equatable, Identifiable {
     /// Percentage change over 24 hours, e.g. `2.41` for +2.41 %.
     let change24hPct: Double
     let updatedAt: Date
+    /// Phase 7A: older than its source allows, decided by the server's clock. Shown as old, never as live.
+    var isStale = false
 
     var id: String { coinID }
 }

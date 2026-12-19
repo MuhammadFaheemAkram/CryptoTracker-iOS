@@ -9,7 +9,7 @@ import Combine
 import Foundation
 
 enum PortfolioState: Equatable {
-    /// No holdings recorded yet.
+    /// Nothing recorded yet.
     case empty
     case loaded(PortfolioValuation)
 
@@ -19,35 +19,27 @@ enum PortfolioState: Equatable {
     }
 }
 
-/// Drives the Portfolio screen.
-///
-/// The pipeline the whole project has been building toward: a stream that never stops
-/// (prices) joined to state the user owns (holdings), revalued from scratch on either.
+/// Drives the Portfolio tab (Phase 7A: from the ledger).
 ///
 /// ```text
-/// ticker.quotes ── scan ──┐
-/// holdings (SwiftData) ───┼── CombineLatest4 ── map ── receive(on:) ── sink ─▶ PortfolioValuation
-/// coins ──────────────────┤        │
-/// currency ───────────────┘   valuation maths
+/// coins ──────────┐
+/// quotes ─────────┤
+/// transactions ───┼──▶ PortfolioCalculator.valuation ──▶ state
+/// currency+rates ─┘
 /// ```
 ///
-/// Neither input knows the other exists. A price tick revalues the portfolio; editing an
-/// amount revalues the portfolio; nothing recomputes a total by hand, and the header cannot
-/// drift out of step with the rows because both come out of the same value.
+/// Every input is a stream, so a price tick, a new transaction, a sync's pull or a new day's exchange rate
+/// each re-values the whole screen through the same pure function.
 @MainActor
 @Observable
 final class PortfolioViewModel {
     private(set) var state: PortfolioState = .empty
-    private(set) var currency: Currency
-
-    /// A failed write, surfaced as a transient alert.
-    var actionError: AppError?
+    private(set) var currency: DisplayCurrency
 
     private let observeCoins: ObserveCoinsUseCase
     private let observeQuotes: ObserveQuotesUseCase
-    private let observeHoldings: ObserveHoldingsUseCase
-    private let observeSettings: ObserveSettingsUseCase
-    private let removeHolding: RemoveHoldingUseCase
+    private let observeTransactions: ObserveTransactionsUseCase
+    private let observeCurrency: ObserveDisplayCurrencyUseCase
     private let scheduler: DispatchQueue
 
     private var cancellables = Set<AnyCancellable>()
@@ -55,41 +47,21 @@ final class PortfolioViewModel {
     init(
         observeCoins: ObserveCoinsUseCase,
         observeQuotes: ObserveQuotesUseCase,
-        observeHoldings: ObserveHoldingsUseCase,
-        observeSettings: ObserveSettingsUseCase,
-        removeHolding: RemoveHoldingUseCase,
+        observeTransactions: ObserveTransactionsUseCase,
+        observeCurrency: ObserveDisplayCurrencyUseCase,
         scheduler: DispatchQueue = .main
     ) {
         self.observeCoins = observeCoins
         self.observeQuotes = observeQuotes
-        self.observeHoldings = observeHoldings
-        self.observeSettings = observeSettings
-        self.removeHolding = removeHolding
-        self.currency = observeSettings.current.currency
+        self.observeTransactions = observeTransactions
+        self.observeCurrency = observeCurrency
+        self.currency = observeCurrency.current
         self.scheduler = scheduler
         bind()
     }
 
-    // MARK: - Intents
-
-    func remove(id: UUID) {
-        do {
-            try removeHolding.execute(id: id)
-        } catch {
-            actionError = error as? AppError ?? .unknown(String(describing: error))
-        }
-    }
-
-    func remove(atOffsets offsets: IndexSet) {
-        let positions = state.valuation.positions
-        for index in offsets where positions.indices.contains(index) {
-            remove(id: positions[index].id)
-        }
-    }
-
-    func dismissError() {
-        actionError = nil
-    }
+    /// Transactions saved on this phone and not yet on the account (or never, signed out).
+    private(set) var pendingCount = 0
 
     // MARK: - The pipeline
 
@@ -97,55 +69,40 @@ final class PortfolioViewModel {
         Publishers.CombineLatest4(
             observeCoins.execute(),
             observeQuotes.execute(),
-            observeHoldings.execute(),
-            observeSettings.currency()
+            observeTransactions.execute(),
+            observeCurrency.execute().combineLatest(observeCurrency.rates())
         )
-        .map { coins, snapshot, holdings, currency -> (PortfolioState, Currency) in
-            let valuation = Self.value(coins: coins, snapshot: snapshot, holdings: holdings)
-            return (valuation.isEmpty ? .empty : .loaded(valuation), currency)
+        .map { coins, snapshot, transactions, money -> (PortfolioState, DisplayCurrency, Int) in
+            let (currency, rates) = money
+            let valuation = Self.value(coins: coins, snapshot: snapshot, transactions: transactions, rates: rates, currency: currency)
+            return (valuation.isEmpty ? .empty : .loaded(valuation), currency, transactions.filter(\.isPending).count)
         }
         .receive(on: scheduler)
-        .sink { [weak self] state, currency in
+        .sink { [weak self] state, currency, pending in
             self?.currency = currency
             self?.state = state
+            self?.pendingCount = pending
         }
         .store(in: &cancellables)
     }
 
-    /// Values every holding at the current price.
+    /// Values the ledger at the current prices.
     ///
     /// Pure and `nonisolated`, like every other derivation in the app: this is the function
     /// the valuation tests exercise directly, with no store, no stream and no clock.
-    ///
-    /// A holding whose coin is missing from the catalogue, or has no quote yet, is skipped
-    /// rather than valued at zero — a portfolio total that silently omits a position is bad,
-    /// but one that silently counts it as worthless is worse.
     nonisolated static func value(
         coins: [Coin],
         snapshot: QuoteSnapshot,
-        holdings: [Holding]
+        transactions: [Transaction],
+        rates: ExchangeRates = .empty,
+        currency: DisplayCurrency = .usd
     ) -> PortfolioValuation {
-        guard !holdings.isEmpty else { return .empty }
-
-        let catalogue = Dictionary(uniqueKeysWithValues: coins.map { ($0.id, $0) })
-
-        let positions = holdings.compactMap { holding -> PortfolioPosition? in
-            guard
-                let coin = catalogue[holding.coinID],
-                let quote = snapshot.quotes[holding.coinID]
-            else { return nil }
-
-            return PortfolioPosition(
-                id: holding.id,
-                coin: coin,
-                amount: holding.amount,
-                buyPrice: holding.buyPrice,
-                currentPrice: quote.price,
-                change24hPct: quote.change24hPct,
-                direction: snapshot.direction(for: holding.coinID)
-            )
-        }
-
-        return PortfolioValuation(positions: positions)
+        PortfolioCalculator.valuation(
+            transactions: transactions,
+            coins: coins,
+            snapshot: snapshot,
+            rates: rates,
+            currency: currency
+        )
     }
 }
