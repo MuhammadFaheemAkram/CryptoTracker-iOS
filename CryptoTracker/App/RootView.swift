@@ -22,12 +22,18 @@ struct RootView: View {
             // what `preferredColorScheme` already expects — the absence of an override
             // rather than a third case to handle.
             .preferredColorScheme(environment.appearance.colorScheme)
+            // Phase 7B: an alert that fires while the app is open, on top of whatever screen is showing.
+            .overlay(alignment: .top) {
+                AlertBannerView(center: environment.alertCenter)
+            }
             .sheet(item: sheetBinding) { sheet in
                 // Presented from the root rather than from Portfolio, so "Add to portfolio"
                 // works from Coin Detail on any tab without each screen owning a copy.
                 switch sheet {
                 case .signIn:
                     SignInView(model: environment.makeSignInViewModel(), onFinish: { router.dismissSheet() })
+                case .newAlert(let coinID):
+                    AlertEditorView(model: environment.makeAlertEditorViewModel(coinID: coinID), onFinish: { router.dismissSheet() })
                 case .addTransaction, .editTransaction:
                     TransactionEditorView(
                         model: environment.makeTransactionEditorViewModel(for: sheet),
@@ -63,6 +69,12 @@ struct RootView: View {
             switch phase {
             case .active:
                 environment.resumeLiveUpdates()
+                // Phase 7B: the server learns where this person is (at most once a day; quiet on failure),
+                // and the bell catches up on alerts that fired while the app was away.
+                Task {
+                    await environment.pushRegistrar.registerIfNeeded()
+                    await environment.alertsRepository.refreshUnreadQuietly()
+                }
             case .inactive, .background:
                 environment.pauseLiveUpdates()
             @unknown default:
@@ -88,7 +100,7 @@ struct RootView: View {
     @ViewBuilder
     private func root(for tab: AppTab) -> some View {
         switch tab {
-        case .market: MarketView(model: environment.makeMarketViewModel())
+        case .market: MarketView(model: environment.makeMarketViewModel(), alertCenter: environment.alertCenter)
         case .watchlist: WatchlistView(model: environment.makeWatchlistViewModel())
         case .portfolio: PortfolioView(model: environment.makePortfolioViewModel())
         case .settings: SettingsView(model: environment.makeSettingsViewModel())
@@ -108,6 +120,10 @@ struct RootView: View {
                 .id(id)
         case .designSystem:
             DesignSystemGalleryView()
+        case .priceAlerts:
+            AlertsView(model: environment.makeAlertsViewModel())
+        case .notifications:
+            NotificationsView(model: environment.makeNotificationsViewModel())
         }
     }
 }

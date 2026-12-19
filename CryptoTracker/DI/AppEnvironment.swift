@@ -41,6 +41,8 @@ final class AppEnvironment {
     let marketService: MarketService
     let accountService: AccountService
     let priceTicker: PriceTicker
+    /// Phase 7B: the live connection behind the ticker (and the in-app alerts).
+    let marketStream: MarketStream
     let modelContainer: ModelContainer
     let authSession: AuthSession
 
@@ -54,6 +56,11 @@ final class AppEnvironment {
     // Phase 7A: the account
     let syncEngine: SyncEngine
     let authRepository: AuthRepository
+
+    // Phase 7B: price alerts
+    let alertsRepository: AlertsRepository
+    let alertCenter: AlertCenter
+    let pushRegistrar: PushRegistrar
 
     // Use cases
     let loadMarket: LoadMarketUseCase
@@ -87,6 +94,8 @@ final class AppEnvironment {
         syncDefaults: UserDefaults? = nil,
         modelContainer: ModelContainer = PersistenceController.makeAppContainer(),
         settingsRepository: SettingsRepository = UserDefaultsSettingsStore(),
+        streamConnector: StreamConnector? = nil,
+        alertsService: AlertsService? = nil,
         router: Router = Router(),
         tickPublisher: @escaping PriceTicker.TickPublisherFactory = PriceTicker.timerTickPublisher
     ) {
@@ -108,7 +117,15 @@ final class AppEnvironment {
         let accountService = accountService ?? APIAccountService(client: client)
         self.accountService = accountService
 
+        // The stream comes from the same server as the REST calls. A fake market (previews, tests) has no stream
+        // behind it, so it gets the silent connector unless a test brings its own.
+        let connector = streamConnector
+            ?? (marketService is APIMarketService ? URLSessionStreamConnector(baseURL: baseURL) : SilentStreamConnector())
+        let marketStream = MarketStream(connector: connector, session: authSession, refresher: client)
+        self.marketStream = marketStream
+
         let priceTicker = PriceTicker(
+            stream: marketStream,
             fetch: { [marketService] in
                 let answer = try await marketService.quotes()
                 return (answer.seq, CoinMapper.quotes(from: answer))
@@ -143,6 +160,17 @@ final class AppEnvironment {
             try watchlistRepository.clear()
             try portfolioRepository.clear()
         }
+        // Phase 7B: alerts live on the server (online only); the stream brings the ones that fire while open.
+        let resolvedAlertsService = alertsService ?? APIAlertsService(client: client)
+        let alertsRepository = AlertsRepository(
+            service: resolvedAlertsService,
+            streamAlerts: marketStream.alerts,
+            session: authSession
+        )
+        self.alertsRepository = alertsRepository
+        self.alertCenter = AlertCenter(repository: alertsRepository, session: authSession, router: router)
+        self.pushRegistrar = PushRegistrar(service: resolvedAlertsService, session: authSession)
+
         // Every change the person makes asks for a sync (debounced; nothing happens signed out).
         watchlistRepository.onLocalChange = { [weak syncEngine] in syncEngine?.requestSync() }
         portfolioRepository.onLocalChange = { [weak syncEngine] in syncEngine?.requestSync() }
@@ -244,7 +272,8 @@ final class AppEnvironment {
             observeCurrency: observeDisplayCurrency,
             observeTransactions: observeTransactions,
             toggleWatch: toggleWatch,
-            repository: marketRepository
+            repository: marketRepository,
+            signedIn: { [authSession] in authSession.current.isSignedIn }
         )
     }
 
@@ -277,7 +306,7 @@ final class AppEnvironment {
             mode = .add(coinID: coinID, type: type)
         case .editTransaction(let id):
             mode = observeTransactions.transaction(id: id).map { .edit($0) } ?? .add(coinID: nil, type: .buy)
-        case .signIn:
+        case .signIn, .newAlert:
             mode = .add(coinID: nil, type: .buy)
         }
 
@@ -290,6 +319,35 @@ final class AppEnvironment {
             saveTransaction: saveTransaction
         )
     }
+
+    // Phase 7B
+
+    func makeAlertsViewModel() -> AlertsViewModel {
+        AlertsViewModel(repository: alertsRepository, observeCoins: observeCoins, session: authSession)
+    }
+
+    func makeAlertEditorViewModel(coinID: String?) -> AlertEditorViewModel {
+        AlertEditorViewModel(
+            coinID: coinID,
+            repository: alertsRepository,
+            observeCoins: observeCoins,
+            observeQuotes: observeQuotes,
+            observeCurrency: observeDisplayCurrency,
+            onSaved: { [weak self] in self?.alertSaved() }
+        )
+    }
+
+    func makeNotificationsViewModel() -> NotificationsViewModel {
+        NotificationsViewModel(repository: alertsRepository, session: authSession)
+    }
+
+    /// After an alert is saved: the moment notification permission makes sense to the person (see PushCenter).
+    private func alertSaved() {
+        onAlertSaved?()
+    }
+
+    /// Set by the push layer (the app delegate), which owns notification permission.
+    @ObservationIgnored var onAlertSaved: (() -> Void)?
 
     func makeSignInViewModel() -> SignInViewModel {
         SignInViewModel(auth: authRepository)

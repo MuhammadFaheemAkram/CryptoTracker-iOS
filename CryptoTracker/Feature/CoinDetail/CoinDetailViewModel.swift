@@ -77,6 +77,11 @@ final class CoinDetailViewModel {
     private let scheduler: DispatchQueue
 
     private var cancellables = Set<AnyCancellable>()
+    private let signedIn: () -> Bool
+
+    /// Phase 7B: "Set price alert" needs an account (the server holds alerts). Read when tapped, so a closure
+    /// is enough: the button looks the same either way.
+    var isSignedIn: Bool { signedIn() }
 
     init(
         coinID: String,
@@ -88,8 +93,10 @@ final class CoinDetailViewModel {
         toggleWatch: ToggleWatchUseCase,
         repository: MarketRepository,
         historyCapacity: Int = 60,
-        scheduler: DispatchQueue = .main
+        scheduler: DispatchQueue = .main,
+        signedIn: @escaping () -> Bool = { false }
     ) {
+        self.signedIn = signedIn
         self.coinID = coinID
         self.observeCoins = observeCoins
         self.observeQuotes = observeQuotes

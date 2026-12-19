@@ -13,6 +13,47 @@ Ideas beyond the six phases are in [`docs/ROADMAP.md`](docs/ROADMAP.md#beyond-th
 
 ---
 
+## [1.2.0] — 2026-12-19 — Phase 7B: Live stream, alerts and push (branch `feature/api-binding`)
+
+Prices arrive over a WebSocket, and price alerts reach the phone: 422 tests in 61 suites.
+
+### Added
+
+**The live stream**
+- `MarketStream` over `URLSessionWebSocketTask` (`GET /v1/ws`, protocol v1) behind the same
+  `CurrentValueSubject`: subscription and token sent after every hello, only changes after
+  that; the server's `retryMs`, `retryMs: null` = gave up, otherwise a 1 s … 30 s backoff with
+  jitter; a connection silent for 2 × the heartbeat is dropped
+- `PriceTicker` takes its prices from the stream and polls REST only while the stream is
+  reconnecting or gave up; Paused stays connected but unsubscribed (alerts still arrive);
+  the background closes the socket
+- The Market's chip: Live, Connecting, Reconnecting, Delayed (more than half the prices stale,
+  or gave up) and Paused
+
+**Alerts and notifications** (signed in)
+- Price alerts: above / below a price in any currency, up / down % in 24 h, once or
+  repeating; pause, resume, delete (with a confirmation); 50 per account; the server's
+  limits checked in the editor with the same messages as Android
+- "Set price alert" on Coin Detail, Price alerts and Notifications in Settings, and a bell
+  with the unread count on the Market (a guest is offered sign-in)
+- The notifications list: unread dots, paging, mark all read; tapping opens the coin
+- An in-app banner on any screen when an alert fires while the app is open; View opens the
+  coin and marks it read, without stacking a second copy of a coin already on top
+
+**Push**
+- `UNUserNotificationCenterDelegate` (completion-handler variants, on the main thread): a push
+  the stream already showed isn't shown twice; a tap opens the coin (or the list for "several
+  alerts") and marks it read, also when the tap launched the app
+- Notification permission asked once, right after the first alert is saved
+- `PushRegistrar`: `PUT /v1/me/devices/{installationId}` on sign-in and on return to the app,
+  at most once a day unless something changed; `pushToken: null` until a push service is
+  added behind `PushTokenSource`
+
+### Changed
+- Settings explains that Paused stops prices, not alerts
+
+---
+
 ## [1.1.0] — 2026-12-19 — Phase 7A: The real API (branch `feature/api-binding`)
 
 The app now runs on the CryptoTracker API: 339 tests in 51 suites.

@@ -109,6 +109,15 @@ final class Router {
         push(.coinDetail(id: id), in: tab)
     }
 
+    /// Phase 7B: a banner's "View" or a push tap. On the tab that's open, unless that coin is already on top:
+    /// pushing a second copy of the same screen would make Back look broken (found on Android, where a push
+    /// for the open coin stacked another one). A sheet in the way is closed first.
+    func openCoinFromAlert(_ coinID: String) {
+        presentedSheet = nil
+        if self[selectedTab].last == .coinDetail(id: coinID) { return }
+        push(.coinDetail(id: coinID))
+    }
+
     // MARK: - Sheets
 
     func present(_ sheet: SheetRoute) {

@@ -53,7 +53,8 @@ implements them. So the dependency arrow points inward even though the data flow
        └───────┬───────────────┬──────────────┬──────────────┘
                ▼               ▼              ▼
         APIMarketService   PriceTicker    SwiftData
-        (URLSession, 7A)   (polls, 7A)    (@Model)
+        (URLSession, 7A)   (stream 7B,    (@Model)
+                           poll fallback)
 ```
 
 Since Phase 7A there is a second path for the account's data, and it never feeds a screen
@@ -74,6 +75,41 @@ directly:
 SwiftData stays the single source of truth for the UI. The server is a place to send
 changes and to pull other devices' changes from; a screen can't tell whether the row it
 shows was written by the person or by a sync.
+
+### The live stream (Phase 7B)
+
+Prices arrive over one WebSocket (`GET /v1/ws`), behind the same `CurrentValueSubject` the
+screens have read since Phase 3. No screen knows the socket exists:
+
+```text
+  URLSessionWebSocketTask ─▶ AsyncStream<StreamEvent> ─▶ MarketStream (@MainActor, one loop)
+                                                            │  hello → subscribe {all, throttleMs}, auth {token}
+                                                            │  snapshot / quotes → StreamBatch
+                                                            │  alert → AlertsRepository.fired → banner
+                                                            ▼
+                     REST poll (only while Reconnecting / gave up) ─▶ PriceTicker ─▶ CurrentValueSubject ─▶ screens
+```
+
+- **One actor, no locks.** Socket events arrive through an ordered `AsyncStream` and are
+  handled on the main actor one at a time, with "the interval changed" and "the token
+  changed". The connection's state (hello seen, what it was told) is never touched by two
+  threads.
+- **The server remembers nothing.** After every (re)connect the phone sends its subscription
+  and token again; the snapshot that answers makes every price right again.
+- **Reconnects are spread out.** `closing.retryMs` is the server's own wait; `null` means don't
+  retry by yourself (status *gave up*, prices by REST); a plain drop backs off 1 s, 2 s, 4 s … 30 s
+  with equal jitter. Silence for 2 × the heartbeat counts as a dead connection.
+- **Paused = connected, unsubscribed**, so alerts still arrive; the background closes the socket.
+- `LiveStatus` (the Market's chip) joins the socket's state with the prices: Live becomes
+  *Delayed* when more than half the quotes are stale.
+
+### Alerts are online only
+
+Price alerts and notifications live on the server, because the server is what watches prices
+while the phone sleeps. `AlertsRepository` holds them for the screens but never queues a change
+offline: an alert saved on a phone with no network would be an alert nobody watches. The
+phone-made id still makes a retry safe. A fired alert can reach the phone twice (the stream,
+then a push); `claimForDisplay(id)` lets only the first one show.
 
 Two directions of travel, deliberately different:
 

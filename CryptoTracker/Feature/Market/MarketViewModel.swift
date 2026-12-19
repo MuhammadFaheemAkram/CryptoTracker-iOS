@@ -57,8 +57,9 @@ final class MarketViewModel {
     /// the source and nothing else.
     private(set) var currency: DisplayCurrency = .usd
 
-    /// Whether the market is currently moving — drives the "Live" badge.
-    var isLive: Bool { repository.isLive }
+    /// Phase 7B: Live / Connecting / Reconnecting / Delayed / Paused — drives the chip in the toolbar. Before
+    /// 7B the chip only knew "moving or not"; now it says whether the prices can be trusted.
+    private(set) var liveStatus: LiveStatus = .off
 
     /// A failed star, surfaced as a transient alert. `nil` when there is nothing to report.
     var watchError: AppError?
@@ -81,6 +82,8 @@ final class MarketViewModel {
     private let scheduler: DispatchQueue
 
     private var cancellables = Set<AnyCancellable>()
+    /// Kept apart from `cancellables`: that set being empty is how `bindIfNeeded` knows it hasn't bound yet.
+    private var liveStatusSubscription: AnyCancellable?
     private var hasLoaded = false
 
     init(
@@ -104,6 +107,12 @@ final class MarketViewModel {
         self.debounceInterval = debounceInterval
         self.scheduler = scheduler
         self.currency = observeCurrency.current
+        self.liveStatus = repository.currentLiveStatus
+
+        // From the start, not after the first load: "Connecting" while the list loads is useful too.
+        liveStatusSubscription = repository.liveStatus
+            .receive(on: scheduler)
+            .sink { [weak self] status in self?.liveStatus = status }
     }
 
     // MARK: - Intents

@@ -16,12 +16,15 @@ enum SheetRoute: Identifiable, Hashable, Sendable {
     case editTransaction(id: UUID)
     /// Phase 7A: sign in or create an account.
     case signIn
+    /// Phase 7B: a new price alert, for this coin if one is given (from Coin Detail).
+    case newAlert(coinID: String?)
 
     var id: String {
         switch self {
         case .addTransaction(let coinID, let type): "add-\(coinID ?? "any")-\(type.rawValue)"
         case .editTransaction(let id): "edit-\(id.uuidString)"
         case .signIn: "sign-in"
+        case .newAlert(let coinID): "new-alert-\(coinID ?? "any")"
         }
     }
 }

@@ -50,8 +50,8 @@ deliberate, and it is the heart of the demo.
 
 ## Project status
 
-Built in strict phases, one commit each. **All six are complete**, and Phase 7A (branch
-`feature/api-binding`) connects the app to its real backend, the CryptoTracker API.
+Built in strict phases, one commit each. **All six are complete**, and Phases 7A and 7B
+(branch `feature/api-binding`) connect the app to its real backend, the CryptoTracker API.
 
 | Phase | Scope | Status |
 |------:|-------|--------|
@@ -62,13 +62,14 @@ Built in strict phases, one commit each. **All six are complete**, and Phase 7A 
 | 5 | Portfolio with live valuation + allocation donut | ✅ Done |
 | 6 | Settings, documentation, CI polish | ✅ Done |
 | 7A | **The real API** — market, FX, a FIFO transaction ledger, sign-in and two-way sync | ✅ Done |
-| 7B | Live WebSocket stream, price alerts, notifications, push | ⏳ Next |
+| 7B | **Live WebSocket stream**, price alerts, notifications, an in-app banner, push handling | ✅ Done |
 
 See [`docs/ROADMAP.md`](docs/ROADMAP.md) for what each phase delivered, and each
 `PHASE_N_SUMMARY.md` for a write-up including the mistakes that phase caught.
 
-**The market is live, and real.** Since 7A prices come from the API (polled at the Settings
-interval until 7B's WebSocket), rows flash green and red as they change,
+**The market is live, and real.** Prices come from the API over a WebSocket (7B), falling back
+to REST polling only while the stream can't deliver; a chip says Live, Reconnecting, Delayed
+or Paused. Rows flash green and red as they change,
 search is debounced, and sorting, watch state and currency all re-derive the list reactively
 through one `CombineLatest4`. Every pipeline is documented marble by marble in
 [`docs/COMBINE_PIPELINES.md`](docs/COMBINE_PIPELINES.md).
@@ -91,6 +92,10 @@ through one `CombineLatest4`. Every pipeline is documented marble by marble in
 - **Settings** — fiat currency (real ECB rates since 7A), tick interval, appearance, and
   **Sign in to sync**: watchlist, portfolio and two settings follow your account, and
   everything still works offline.
+- **Price alerts** (7B, signed in) — "Bitcoin above €65,000", "Solana down 10 % in 24 h",
+  once or repeating, pause and delete; the server watches them while the phone sleeps. A
+  notifications list with unread dots, a bell with the count on the Market, an in-app banner
+  on any screen, and a tapped notification opening its coin.
 
 ---
 
@@ -104,7 +109,8 @@ through one `CombineLatest4`. Every pipeline is documented marble by marble in
 | View state | Observation (`@Observable`, `@State`, `@Environment`) |
 | Streams | **Combine** — ticker, debounce, `combineLatest`, `scan` |
 | One-shot async | `async`/`await`, `Task` |
-| Networking | `URLSession` (7A), tokens in the Keychain, one shared refresh |
+| Networking | `URLSession` (7A), tokens in the Keychain, one shared refresh; `URLSessionWebSocketTask` (7B) |
+| Notifications | `UserNotifications` (7B): the delegate for taps, permission after the first alert |
 | Persistence | SwiftData (`@Model`), the source of truth for every screen |
 | Preferences | `@AppStorage` behind a settings store |
 | Charts | Swift Charts (detail + allocation); hand-drawn `Path` for sparklines |
@@ -290,13 +296,15 @@ launch (`LegacyHoldingsMigration`).
 xcodebuild test -scheme CryptoTracker -destination 'platform=iOS Simulator,name=iPhone 17 Pro'
 ```
 
-**339 tests across 51 suites** today: navigation, formatting, seed decoding, mapping,
+**422 tests across 61 suites** today: navigation, formatting, seed decoding, mapping,
 service and repository behaviour, the market derivation, the Combine pipelines — ticker
 emissions, `scan` directions, debounce coalescing, whole-pipeline re-derivation — and
 SwiftData persistence against a fresh in-memory container per test, and the
 portfolio valuation arithmetic. Phase 7A added the server's own 312 FIFO ledgers replayed
 digit for digit, the API's contract examples, the token refresh against a stubbed
-`URLProtocol`, and the sync engine against an in-memory fake server.
+`URLProtocol`, and the sync engine against an in-memory fake server. Phase 7B added the
+stream's frames against the API's fixtures, the connection rules on a fake socket and a
+clock the test moves by hand, and alerts, notifications, the banner and push handling.
 
 No test waits on a real timer: `PriceTicker` takes an injectable tick publisher, so a
 `PassthroughSubject` plays the clock and the suite runs in under half a second. Every wait

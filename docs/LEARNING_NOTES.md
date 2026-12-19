@@ -659,3 +659,56 @@ requests refreshing at once would log the person out, so all of them wait on one
 **Safe defaults beat careful callers.** `AppEnvironment()` keeps tokens in memory; only
 `live()` uses the Keychain. A test or a preview can't touch a real sign-in, because it would
 have to ask for it.
+
+## Phase 7B: a stream, alerts, and push without APNs
+
+**Swap the source, keep the pipe.** The WebSocket replaced polling behind the same
+`CurrentValueSubject` for the third time in this app's life (a random walk, then polling, now a
+socket). The screens didn't change. The poll stayed too, demoted to a fallback that runs only
+while the stream can't deliver: a spare tyre, not a second engine.
+
+**A WebSocket is a conversation the server forgets.** Every reconnect starts from nothing, so
+the phone says hello back with everything it wants (subscription, token) and trusts the
+snapshot that follows to make every price right again. After that, only changes travel. Think
+of phoning a call centre: each call, you give your account number again; during the call, you
+only say what's new.
+
+**Reconnecting politely is a feature.** When a server restarts, every phone notices at once.
+If they all came back in the same millisecond they'd knock it over again. So the server can say
+how long to wait (`retryMs`), or "don't come back by yourself" (`null`), and otherwise the phone
+backs off 1 s, 2 s, 4 s … with half of each wait random ("equal jitter").
+
+**Silence is information.** TCP can take minutes to notice a dead connection (a train tunnel, a
+router that forgot you). The server speaks at least every 15 s, so 30 s of silence means dead.
+Only the *server's* frames count: the phone's own sends prove nothing about the other end.
+
+**Inject the clock.** `MarketStream` takes `any Clock<Duration>`. Tests pass a `ManualClock`
+whose `sleep` waits until the test calls `advance(by:)`, so a 30-second rule is tested in
+microseconds, and the test can ask which wait the code chose.
+
+**One actor instead of locks, again.** Socket events arrive in an `AsyncStream` and are handled
+on the main actor one at a time, together with setting and token changes. "Was the hello seen?"
+and "what was this connection told?" are plain properties.
+
+**Some data shouldn't be offline-first.** An alert is a request to the server to watch
+something. Queued on a phone with no network it would look saved while nobody watches it. So
+alerts are online only: a failure says so, and the phone-made id still makes a retry safe.
+
+**The same event can arrive twice.** A fired alert comes over the stream at once and as a push a
+moment later. One question, asked by both paths, "have I shown this id?" (`claimForDisplay`),
+makes it appear exactly once. The memory is bounded: only the last 200 ids matter.
+
+**Ask for permission when it makes sense.** iOS asks once, ever. Asking at launch, before the
+person knows why, is how permission gets refused; asking right after they saved their first
+alert is when "notify me" is obviously what they want.
+
+**Delegate callbacks have a thread.** `UNUserNotificationCenterDelegate`'s completion-handler
+methods are called by UIKit on the main thread and their handler must be called back there. The
+`async` variants, in a project whose default isolation is `nonisolated`, ran off the main thread
+and crashed on a tap in an earlier app. Read the payload into a `Sendable` value, hop to main,
+call the handler once.
+
+**No APNs, still a real path.** Without a paid developer account there is no push token. The
+device is still registered (`pushToken: null`), every alert reaches an open app over the
+stream, and `xcrun simctl push` delivers a payload shaped like the server's to test the tap.
+Adding a push service later is one `PushTokenSource`.

@@ -144,10 +144,22 @@ The six phases ran on a fake market. 7A connects the app to the CryptoTracker AP
 
 ---
 
-## ⏳ Phase 7B — Live stream, alerts and push
+## ✅ Phase 7B — Live stream, alerts and push (branch `feature/api-binding`)
 
-The WebSocket (`URLSessionWebSocketTask`) behind the same `CurrentValueSubject`, price
-alerts, the notification inbox, and push checked as far as the simulator allows.
+`feat(api): live stream, price alerts and push (Phase 7B)`
+
+- The WebSocket (`URLSessionWebSocketTask`) behind the same `CurrentValueSubject`: one
+  connection loop, subscription and token sent again after every hello, the server's
+  `retryMs` or a jittered backoff, a heartbeat watchdog; REST polling only while it can't
+  deliver; a Live / Reconnecting / Delayed / Paused chip
+- Price alerts (above / below a price in any currency, up / down % in 24 h, once or repeating,
+  pause, delete, 50 per account), the notifications list with unread dots and paging, the
+  Market's bell with its count, an in-app banner on any screen
+- Push handling (`UNUserNotificationCenterDelegate`): a tap opens the coin and marks it read;
+  the device registered once a day with `pushToken: null` (no APNs without a paid developer
+  account); checked with `simctl push`
+
+→ [PHASE_7B_SUMMARY.md](PHASE_7B_SUMMARY.md)
 
 ---
 
@@ -155,8 +167,9 @@ alerts, the notification inbox, and push checked as far as the simulator allows.
 
 Ideas that would extend the app rather than complete it:
 
-- **Price alerts** — `UserNotifications` when a coin crosses a threshold, scheduled with
-  `BGTaskScheduler`.
+- ~~**Price alerts**~~: done in Phase 7B, watched by the server (no `BGTaskScheduler` needed).
+- **Real push** — an APNs key (paid developer account) and Firebase Messaging behind
+  `PushTokenSource`; nothing else changes.
 - **Widgets** — a WidgetKit extension showing watchlist prices.
 - ~~**Real API**~~: done in Phase 7A (and the WebSocket stream in 7B).
 - **Snapshot tests** for the design system.

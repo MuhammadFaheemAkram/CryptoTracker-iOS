@@ -92,10 +92,28 @@ final class AuthSession {
     private let accountStore: AccountStore
     private let subject: CurrentValueSubject<SessionState, Never>
 
-    private(set) var tokens: AuthTokens?
+    private(set) var tokens: AuthTokens? {
+        didSet { tokensSubject.send(tokens?.accessToken) }
+    }
+    /// Phase 7B: the access token, published. `state` doesn't change on a refresh (same person, same
+    /// state), but the live stream must sign in again with the new token, so it watches this too.
+    private let tokensSubject = CurrentValueSubject<String?, Never>(nil)
 
     var state: AnyPublisher<SessionState, Never> { subject.removeDuplicates().eraseToAnyPublisher() }
     var current: SessionState { subject.value }
+
+    /// Phase 7B: the token the live stream should be signed in with: the access token while signed in,
+    /// nil otherwise. (Mid sign-in there are tokens but nobody's account yet: the stream waits for the account,
+    /// as the sync does.)
+    var streamToken: String? { current.isSignedIn ? tokens?.accessToken : nil }
+
+    /// Every change of `streamToken`: sign-in, each refresh, expiry, sign-out.
+    var streamTokenChanges: AnyPublisher<String?, Never> {
+        subject.combineLatest(tokensSubject)
+            .map { state, token in state.isSignedIn ? token : nil }
+            .removeDuplicates()
+            .eraseToAnyPublisher()
+    }
 
     init(tokenStore: TokenStore, accountStore: AccountStore) {
         self.tokenStore = tokenStore
@@ -106,8 +124,9 @@ final class AuthSession {
             // Tokens but no account: the app was killed halfway through signing in. Start over.
             tokenStore.clear()
         }
+        self.subject = CurrentValueSubject(Self.state(tokens: account == nil ? nil : tokens, account: account))
         self.tokens = account == nil ? nil : tokens
-        self.subject = CurrentValueSubject(Self.state(tokens: self.tokens, account: account))
+        tokensSubject.send(self.tokens?.accessToken) // didSet doesn't run in init
     }
 
     /// After sign-in and after every refresh (the refresh token rotates).

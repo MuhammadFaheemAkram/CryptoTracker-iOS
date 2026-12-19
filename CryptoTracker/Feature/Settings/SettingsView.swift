@@ -27,6 +27,7 @@ struct SettingsView: View {
     var body: some View {
         List {
             accountSection
+            alertsSection
             marketSection
             appearanceSection
             designSection
@@ -117,6 +118,27 @@ struct SettingsView: View {
         }
     }
 
+    // MARK: - Alerts (Phase 7B)
+
+    /// Price alerts belong to an account (the server watches them), so the rows appear once signed in.
+    @ViewBuilder
+    private var alertsSection: some View {
+        if case .signedIn = model.session {
+            Section {
+                NavigationLink(value: Route.priceAlerts) {
+                    SettingsLabel(symbolName: "bell.badge.fill", tint: Theme.Colors.accent, title: "Price alerts")
+                }
+                NavigationLink(value: Route.notifications) {
+                    SettingsLabel(symbolName: "tray.full.fill", tint: Theme.Colors.accent, title: "Notifications")
+                }
+            } header: {
+                Text("Alerts")
+            } footer: {
+                Text("The server watches your alerts, also while this phone sleeps or prices are paused.")
+            }
+        }
+    }
+
     // MARK: - Market
 
     private var marketSection: some View {
@@ -153,7 +175,7 @@ struct SettingsView: View {
             VStack(alignment: .leading, spacing: Theme.Spacing.xs) {
                 Text(model.tickInterval.isRunning
                      ? "Prices refresh \(model.tickInterval.subtitle.lowercased()). Every price is converted at the European Central Bank's daily rate."
-                     : "Prices are frozen at their last values. Every price is converted at the European Central Bank's daily rate.")
+                     : "Prices are frozen at their last values. Price alerts still fire: the server watches them, not this phone. Every price is converted at the European Central Bank's daily rate.")
                 if model.displayCurrency.isFallback {
                     Text("Today's \(model.currency.code) rate hasn't loaded yet, so prices show in US dollars.")
                         .foregroundStyle(Theme.Colors.negative)

@@ -132,6 +132,10 @@ final class StubMarketRepository: MarketRepository {
 
     private(set) var isLive = false
     private(set) var interval: TickInterval = .standard
+    /// Phase 7B: the stream's state, as the Market's badge shows it. Set by hand with `liveStatusSubject.send`.
+    let liveStatusSubject = CurrentValueSubject<LiveStatus, Never>(.off)
+    var liveStatus: AnyPublisher<LiveStatus, Never> { liveStatusSubject.eraseToAnyPublisher() }
+    var currentLiveStatus: LiveStatus { liveStatusSubject.value }
     private(set) var startCount = 0
     private(set) var stopCount = 0
 

@@ -236,5 +236,5 @@ struct FakeMarketServiceTests {
 /// A ticker that never polls (these tests are about the catalogue).
 @MainActor
 private func makeTicker() -> PriceTicker {
-    PriceTicker(fetch: { (0, [:]) }, tickPublisher: { _ in Empty().eraseToAnyPublisher() })
+    PriceTicker(stream: FakeLiveStream(), fetch: { (0, [:]) }, tickPublisher: { _ in Empty().eraseToAnyPublisher() })
 }

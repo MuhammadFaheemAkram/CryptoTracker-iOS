@@ -28,7 +28,15 @@ xcodebuild test -scheme CryptoTracker -destination 'platform=iOS Simulator,name=
 | `Market row derivation` | Join, filter and sort — including whitespace trimming, unquoted coins being dropped, scan directions reaching the rows, and rank tiebreaks across all four sort options |
 | `Market row rendering` | Currency reaches the formatted price; identity and direction survive rendering |
 | `Market view model` | Load success and failure, retry, live ticks re-deriving, search/sort/currency composing, and that a failed refresh keeps the live list |
-| `Price ticker` | (7A: a poller) replay on subscribe, a poll replacing prices, an older `seq` or older quote never applied, no republish without a change, a failed poll keeping prices, one poll per pulse and never two at once, start/stop/pause, interval changes |
+| `Price ticker` | replay on subscribe, an older `seq` or older quote never applied, no republish without a change, a failed poll keeping prices; (7B) the stream started at the interval's throttle, batches applied (a bad quote skipped, not the batch), the poll only while Reconnecting or gave up and stopped by Live, Paused never polling but staying connected, interval changes re-subscribing, the chip following the stream |
+| `Stream messages` | (7B) every server frame against the API's own fixtures; unknown types kept, broken frames nil; what the phone sends (`auth` with an explicit null); `ws://` / `wss://` from the base URL |
+| `Market stream` | (7B) on a fake socket and a hand-moved clock: nothing before the hello, subscribe and token after it and again after a reconnect, only changes sent, nearest throttle, Paused unsubscribed, the backoff steps and cap, `retryMs` and `retryMs: null`, silence = dead (only the server's frames count), stop closing politely, alerts published, `auth_expired` refreshing |
+| `Live status` | (7B) Live becomes Delayed when MORE than half the quotes are stale; gave up shows Delayed |
+| `Alert rules`, `Alert wording`, `Alert mapping` | (7B) the server's limits with Android's messages; "Above €65,000", "Down 7.5 % in 24 h", the state line; the API fixtures mapped; only one family's fields sent; the device body with every key |
+| `Alerts repository` | (7B) refresh, create first with a phone-made id, pause/delete only after the server agrees, each notification shown once (bounded memory), the stream's alert counted, the list claiming ids, unread from a one-item page, the account change forgetting everything |
+| `Alert screens` | (7B) the editor (currency, "is at … now", errors only when due, save, a refused save), the list (signed out, wording, the limit), notifications (paging without duplicates, a live arrival on top, open marks read, mark all) |
+| `Alert center and push` | (7B) the banner and View, its timeout, no duplicate coin on the stack, the bell, sign-out clearing the banner, a push the stream showed not shown again, push taps, push data parsing |
+| `Push registrar` | (7B) every field with a null token, once a day, a new token or person at once, nothing for a guest, retry after a failure, `en-GB` style locales |
 | `Quote snapshot (scan)` | First snapshot flat, directions per tick, a new coin flat, sub-cent moves counted |
 | `Observe quotes use case` | The raw stream arrives wrapped in scan-derived directions |
 | `Search debounce` | Rapid input coalesces to one derivation; separate bursts emit separately; a no-op edit is dropped |
@@ -61,7 +69,16 @@ xcodebuild test -scheme CryptoTracker -destination 'platform=iOS Simulator,name=
 | `Tick interval` | Only paused has no schedule |
 | `Settings drive the app` | Currency reformats the market without a reload; the interval restarts the ticker; a paused market survives backgrounding; a stored currency is live on the first frame |
 
-**339 tests, 51 suites** (Phase 6 ended at 239 in 37), running in about two seconds.
+**422 tests, 61 suites** (7A ended at 339 in 51), running in about two seconds.
+
+### A clock the tests move by hand (7B)
+
+`MarketStream` takes `any Clock<Duration>`. In the app it's `ContinuousClock`; in the tests a
+`ManualClock` parks every `sleep` until `advance(by:)` passes its deadline. A 30-second
+heartbeat or backoff takes no real time, and a test can read the pending waits
+(`pendingDelays == [.milliseconds(500)]`) to check *which* wait the code chose. The socket is
+a `FakeSocket` whose test plays the server (`open()`, `receive(frame)`, `drop()`) and reads
+what the phone sent.
 
 ### The server's FIFO, on the phone
 

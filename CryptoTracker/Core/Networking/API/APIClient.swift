@@ -98,6 +98,15 @@ final class APIClient {
         _ = try await data(for: request)
     }
 
+    /// Phase 7B: a token newer than `rejected`, for the live stream after the server said `auth_expired`.
+    ///
+    /// The same shared refresh as the REST calls: if a request already refreshed while the stream's message
+    /// was on its way, this returns that token without a second refresh (two refreshes would rotate the
+    /// refresh token twice, and the server would end the login). nil when there is no session any more.
+    func freshAccessToken(rejected: String) async -> String? {
+        try? await refreshedTokens(replacing: rejected).accessToken
+    }
+
     // MARK: - Status and refresh
 
     private func data(for request: APIRequest) async throws -> Data {

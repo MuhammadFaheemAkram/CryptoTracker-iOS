@@ -118,6 +118,13 @@ struct CoinDetailView: View {
                 router.present(.addTransaction(coinID: detail.coin.id, type: .buy))
             }
             .buttonStyle(.ct(.primary, fillsWidth: true))
+            // Phase 7B. Signed out, the alert sheet would have nowhere to save: sign-in comes first.
+            Button {
+                router.present(model.isSignedIn ? .newAlert(coinID: detail.coin.id) : .signIn)
+            } label: {
+                Label("Set price alert", systemImage: "bell.badge")
+            }
+            .buttonStyle(.ct(.secondary, fillsWidth: true))
         }
     }
 

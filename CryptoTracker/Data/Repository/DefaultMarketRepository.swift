@@ -57,6 +57,8 @@ final class DefaultMarketRepository: MarketRepository {
     var quotes: AnyPublisher<[String: Quote], Never> { ticker.quotes }
 
     var isLive: Bool { ticker.isRunning }
+    var liveStatus: AnyPublisher<LiveStatus, Never> { ticker.liveStatus }
+    var currentLiveStatus: LiveStatus { ticker.currentLiveStatus }
 
     var interval: TickInterval { ticker.interval }
 

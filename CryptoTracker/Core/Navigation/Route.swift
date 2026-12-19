@@ -20,4 +20,8 @@ enum Route: Hashable, Sendable {
     case coinHistory(id: String)
     /// The in-app design-system gallery, reachable from Settings.
     case designSystem
+    /// Phase 7B: the signed-in person's price alerts (Settings).
+    case priceAlerts
+    /// Phase 7B: alerts that fired (the Market's bell, Settings).
+    case notifications
 }

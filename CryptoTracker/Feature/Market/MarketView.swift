@@ -15,9 +15,12 @@ import SwiftUI
 /// point of keeping derivation in the view model.
 struct MarketView: View {
     @State private var model: MarketViewModel
+    /// Phase 7B: the bell and its unread badge.
+    private let alertCenter: AlertCenter?
 
-    init(model: MarketViewModel) {
+    init(model: MarketViewModel, alertCenter: AlertCenter? = nil) {
         _model = State(initialValue: model)
+        self.alertCenter = alertCenter
     }
 
     var body: some View {
@@ -25,7 +28,12 @@ struct MarketView: View {
             .navigationTitle(AppTab.market.title)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    LiveBadge(isLive: model.isLive)
+                    LiveBadge(status: model.liveStatus)
+                }
+                if let alertCenter {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        BellButton(center: alertCenter)
+                    }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     SortMenu(selection: $model.sortOption)
@@ -114,20 +122,41 @@ struct MarketView: View {
     }
 }
 
-/// A pulsing dot that says the market is moving.
+/// A dot and a word that say whether the prices can be trusted right now.
 ///
-/// Worth its few lines: without it, a paused ticker and a market that happens to be flat
-/// look identical, and the user has no way to tell the difference.
+/// Worth its few lines: without it, a paused market, a dropped connection and a market that happens to be flat
+/// all look identical. Phase 7B gave it five states instead of two: Live (pulsing), Connecting, Reconnecting
+/// (the REST poll stands in), Delayed (the prices themselves are old), Paused.
 private struct LiveBadge: View {
-    let isLive: Bool
+    let status: LiveStatus
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isPulsing = false
 
+    private var isLive: Bool { status == .live }
+
+    private var tint: Color {
+        switch status {
+        case .live: Theme.Colors.positive
+        case .connecting, .reconnecting: Theme.Colors.accent
+        case .delayed: Theme.Colors.negative
+        case .off, .paused: Theme.Colors.textTertiary
+        }
+    }
+
+    private var fill: Color {
+        switch status {
+        case .live: Theme.Colors.positiveSoft
+        case .connecting, .reconnecting: Theme.Colors.accentSoft
+        case .delayed: Theme.Colors.negativeSoft
+        case .off, .paused: Theme.Colors.surfaceMuted
+        }
+    }
+
     var body: some View {
         HStack(spacing: Theme.Spacing.xs) {
             Circle()
-                .fill(isLive ? Theme.Colors.positive : Theme.Colors.textTertiary)
+                .fill(tint)
                 .frame(width: 6, height: 6)
                 .opacity(isLive && isPulsing && !reduceMotion ? 0.35 : 1)
                 .animation(
@@ -136,21 +165,20 @@ private struct LiveBadge: View {
                         : .default,
                     value: isPulsing
                 )
-            Text(isLive ? "Live" : "Paused")
+            Text(status.title)
                 .font(Theme.Typography.caption2)
-                .foregroundStyle(isLive ? Theme.Colors.positive : Theme.Colors.textTertiary)
+                .foregroundStyle(tint)
                 // Toolbars hand leading items a minimal width, which truncates "Live" to
                 // an ellipsis. `fixedSize` keeps the label whole.
                 .fixedSize()
         }
         .padding(.horizontal, Theme.Spacing.sm)
         .padding(.vertical, 4)
-        .background(
-            (isLive ? Theme.Colors.positiveSoft : Theme.Colors.surfaceMuted),
-            in: Capsule(style: .continuous)
-        )
+        .background(fill, in: Capsule(style: .continuous))
+        .animation(.default, value: status)
         .onAppear { isPulsing = true }
-        .accessibilityLabel(isLive ? "Prices are updating live" : "Live updates paused")
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(status.accessibilityLabel)
     }
 }
 

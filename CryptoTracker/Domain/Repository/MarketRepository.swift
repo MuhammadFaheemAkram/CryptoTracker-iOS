@@ -51,6 +51,10 @@ protocol MarketRepository: Sendable {
     /// Whether the market is currently moving.
     var isLive: Bool { get }
 
+    /// Phase 7B: whether the prices on screen can be trusted right now (Live / Reconnecting / Delayed…).
+    var liveStatus: AnyPublisher<LiveStatus, Never> { get }
+    var currentLiveStatus: LiveStatus { get }
+
     var interval: TickInterval { get }
 
     /// Starts or resumes live updates at the current interval.

@@ -296,6 +296,18 @@ row never contradicts the badge beside it.
 
 ---
 
+## Alerts are not stored on the phone (Phase 7B)
+
+`PriceAlert` and `AppNotification` are plain value types held by `AlertsRepository` in a
+`CurrentValueSubject`, never written to SwiftData. The server is the only place an alert is
+watched, so a local copy would only be a chance to show something the server doesn't have.
+The list is `nil` (not loaded, a spinner) until the first answer, which is not the same as `[]`
+(no alerts), and it goes back to `nil` the moment the account changes.
+
+Prices on an alert are `Decimal` and travel as the server's money text (`Ledger.text`, plain
+digits, at most 20 before the point and 18 after); a percentage is a `Double` kept to 2
+decimals, as the server keeps it.
+
 ## What each phase added
 
 | Phase | Models |
@@ -306,4 +318,5 @@ row never contradicts the badge beside it.
 | 4 | `WatchItem` (`@Model`), `Watchlist`, `TickHistory`, `PricePoint`, `CoinDetail` |
 | 5 | `HoldingRecord` (`@Model`), `Holding`, `PortfolioPosition`, `PortfolioValuation`, `AllocationSlice`, `SheetRoute` |
 | 6 | Settings-backed preferences |
+| 7B | `PriceAlert`, `AlertKind`, `AlertStatus`, `AlertDraft`, `AlertRules`, `AppNotification`, `NotificationsPage`, `StreamStatus`, `StreamBatch`, `LiveStatus`, `AlertPush`; the stream messages (`ServerMessage`, `ClientMessage`) and the alert/notification/device DTOs. No new `@Model`: alerts are online only |
 | 7A | `TransactionRecord`, `FxRateRecord` (`@Model`), `SyncState`, `Transaction`, `TransactionType`, `ExchangeRates`, `DisplayCurrency`, `ChartRange`, `Ledger` (`Entry`, `Lot`, `Position`, `Oversold`), `PortfolioPosition` per coin, `ClosedPosition`, `Account`, `SessionState`, `AuthTokens`, `SyncStatus`; the API DTOs; `Holding` removed |
